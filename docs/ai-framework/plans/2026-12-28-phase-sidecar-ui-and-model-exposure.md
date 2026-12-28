@@ -9,7 +9,7 @@
 - **关联 Issue-Log**：[`IL-20261228-08`](../../issue-log/2026-12-28.md#il-20261228-08)（Sidecar 插件管理搬进插件页并对齐已安装卡片版式、暴露模型筛选）；背景关联已关闭的 `IL-20261228-03`；不改动仍 `待处理` 的 `IL-20261228-04`。
 - **运行模式**：交互式（本计划经用户确认后进入实施；阶段 1 独立验收通过后再基于真实落地 commit 细化阶段 2「模型源行归属与连接参数只读保护」计划，遵守 `plans/README.md` 第 3 条不提前写死后续阶段细节）
 - **审查档位**：标准（业务代码改动：红→绿测试 + 临时 HOME 沙箱自证 + 独立 `phase-acceptor` 验收）
-- **计划状态**：待验收（Task 1–4 代码已提交，自证矩阵已跑并回填；待独立 phase-acceptor 验收）
+- **计划状态**：已通过（第 1 轮独立复验「有条件通过」后非阻塞条件项 N1–N4 已全部修复闭环；本阶段计划收口通过，`IL-20261228-08` 跨阶段继续跟踪阶段 2）
 - **创建日期**：2026-12-28 15:35 (Asia/Shanghai)
 
 ## 1. 阶段开头：上阶段遗留（硬性小节）
@@ -136,7 +136,7 @@
 | # | 命令 | 目的 / 期望 | 实测结果（执行方填） |
 |---|------|-------------|----------------------|
 | V1 | `gofmt -l`（全部改动 Go 文件） | 无输出 | ✅ 实测无输出（空） |
-
+| V2 | `go test -mod=readonly -tags nogui -race ./internal/gui -run 'Sidecar|TestEveryRouteIsNamedForTheCLI|TestCoreScriptBudget' -count=1 -timeout=180s` | Sidecar 后端、路由命名、预算守卫全过 | ✅ PASS（自证实测 ok 2.268s；独立复验复跑 exit 0 ok 1.758s） |
 | V3 | `go test -mod=readonly -race ./internal/sidecarhost/ ./internal/sidecarbridge/ -count=1 -timeout=180s` | 桥接原有「用户 Models 保留 / 轮转不丢」契约不回归 | ✅ PASS（exit 0，`sidecarhost ok 22.534s`、`sidecarbridge ok 16.522s`，全包 `-race`） |
 | V4 | `go test -mod=readonly ./internal/cli -run 'TestEveryRouteHasACommandOrIsNamed' -count=1 -timeout=60s` | CLI parity（`notYet` 已含新路由） | ✅ PASS（exit 0，`ok ... 1.120s`，新路由已登记 `notYet`；登记前该测试与 GUI 守卫均先红点名此路由） |
 | V5 | `go test -mod=readonly ./internal/gui ./internal/uilang -count=1 -timeout=180s`（沙箱临时 HOME；如基线已知环境红则记录具体项并与 `IL-20261228-04` 对照） | 翻译与 GUI Go 守卫 | ⚠️ 部分通过（`internal/uilang` 两跑均 PASS 0.83s/0.87s；定向翻译测试 `go test -tags nogui ./internal/gui -run 'Lang|I18n|Locale|Translation'` PASS 2.272s；但 `internal/gui` **全包**在默认与 `nogui` 标签下均 180s/240s 超时未跑完，且报 4 个与本改动无关的红：`TestAgentsHereKeptAllocatesNothing`（7 分配基线红）、`TestGroupPassesAllocateLittleACall`（10405 分配基线红）、`TestStateSaysGatewayMode`（Windows KnownFolder 检到本机真实 `~\.zcode` 配置，属 `IL-20261228-04`）、`TestGatewayHeldByAContainer`（测试断言全过，仅 Windows 删临时 `magpie.exe` 时 `unlinkat Access is denied` 清理竞态）。同环境单独 `-run Sidecar` 全过；全包 `go test ./...` 未重跑） |
@@ -151,15 +151,15 @@
 
 | 编号 | 验收标准（可观察、可复验） | 关联 Task / IL | 验证方式（命令或检查点） | 自证结果 | 独立验收结果 |
 |------|----------------------------|----------------|--------------------------|----------|--------------|
-| AC-1 | 「插件 → 已安装」底部存在可折叠「外部托管插件」分组及目录输入/保存/重扫；npm 插件为空和非空时都挂载，筛选/排序重绘不丢目录草稿、不重建容器 | Task 2 / IL-08 | `sidecar-section.test.cjs` 对应测试名 | ✅ `sidecar-section` 空 npm 子用例与筛选重绘容器引用相等断言、4.2s 草稿保留断言通过 | 待独立复验 |
-| AC-2 | 供应商页不再出现 Sidecar 插件管理大卡片；`index.html` 无 `sidecarHost`、`app.js` 无对应 `modDraw` 行，`TestCoreScriptBudget` 通过且 `app.js` codeBytes 不高于基线 | Task 2 / IL-08 | V2 + `git diff 9e3303a89..HEAD -- index.html app.js` | ✅ 测试断言 `index.html` 无 `#sidecarHost`、供应商页 `.sc-row` 为 0；`app.js`/`index.html` 各净删 1 行；`TestCoreScriptBudget` PASS | 待独立复验 |
-| AC-3 | Sidecar 卡片对齐已安装卡片紧凑布局（详情收起高度 ≤96px），含名称、版本、对话/服务标签、单行状态摘要、`启动`/`停止`（含 `need_config`）、可用性正确的 🌐、`查看供应商 →`（点击跳供应商页并定位/高亮 `sp-` 行） | Task 3 / IL-08 | `sidecar-section.test.cjs` | ✅ `sidecar-section` 断言卡片高度 ≤96px、`v1.0`、`need_config` Stop、🌐 URL、`.sc-goto-provider` 点击后出现 `.row.provider[data-id="sp-hermes"].sc-flash` 全过 | 待独立复验 |
-| AC-4 | `configEditable=false`（Program Files / readOnlyRoots）时私有配置区明确只读且不可提交，与后端 `SavePrivateConfig` 拒绝规则一致；`configEditable=true` 保存正常 | Task 1 & 3 / IL-08 | Go 测试 + `sidecar-section.test.cjs` | ✅ Go `TestPrivateConfigEditableMatchesSaveRefusal` + `sidecar-section` 对 `configEditable=false` 断言 `readOnly=true` 与保存按钮 disabled、可写行可编辑全过 | 待独立复验 |
-| AC-5 | `POST /api/sidecar/models` 仅更新 bridge 自有 provider 的 `Models`/`NoModels`/`Match`，保持 `Chat/Key/Headers/Proxy/Routing/Fallback/手动 Off` 不变，非自有 provider 拒绝；已登记 CLI parity `notYet` | Task 1 / IL-08 | `sidecar_test.go` + V2 + V4 | ✅ `sidecarbridge/bridge_exposure_test.go` 与 `sidecar_test.go` `TestSidecarModelsRouteAndExposureFields`（含 409/404/400 与 403 中间件）及 V4 parity 全过 | 待独立复验 |
-| AC-6 | 暴露模型面板支持勾选子集、搜索保勾选、全不选（`noModels=true`）、恢复默认（清 `noModels/match`）、`Match` 输入；保存后卡片显示有效暴露数 `exposedCount` 与上游过滤后总数；面板草稿不被 4s 轮询或折叠破坏 | Task 4 / IL-08 | `sidecar-unit.test.cjs` + `sidecar-section.test.cjs` | ✅ `buildExposurePayload` 单测与浏览器 `exposure` 子用例（子集、搜索保隐藏勾选、轮询/折叠保草稿、全不选、恢复默认、Match-only）全过 | 待独立复验 |
-| AC-7 | 用户在 magpie 把某插件勾成 `noModels=true`（0 个模型）后，`bridge.Reconcile` 不把它改判为 `service`、不停 sidecar 进程、不触发 `turnOffOwned`（仅保留该 provider 已无对外模型）；重启换 token 后勾选仍保留 | Task 1 / IL-08 | Go 测试（`sidecar_test.go` / bridge 测试） | ✅ `TestBridgeModelExposureSelectNoneKeepsProcessChatAndOffUntouched` 与 `TestBridgeSetModelExposurePreservesFieldsAndSurvivesRotation` `-race` 全过 | 待独立复验 |
-| AC-8 | 新可见字符串全部经 `t()` 并在 `i18n.js` 五种目标语言齐全、键全局唯一；i18n Go/JS 守卫通过 | Task 3 & 4 / IL-08 | V5 + V6 | ✅ 新 4 个键 × 5 语言补齐；`i18n-keys`/`i18n-en-no-cjk` 与定向 Go 翻译测试全过 | 待独立复验 |
-| AC-9 | 不改 `provider.json` 顶层 `expose_all/exposed_models`、不启动真实 B 插件、不动 `movers`/`retiredBuiltins`/`provider.go`/`go.mod`/预算常量/`.gitignore`，工作区与提交边界干净 | 全部 / IL-08 | `git diff` 与 `git status` 审查 | ✅ 各 commit 显式 `git add` 对应文件，`git diff` 未触 `provider.json` 顶层字段/movers/预算常量/`go.mod`/`.gitignore`，工作区干净 | 待独立复验 |
+| AC-1 | 「插件 → 已安装」底部存在可折叠「外部托管插件」分组及目录输入/保存/重扫；npm 插件为空和非空时都挂载，筛选/排序重绘不丢目录草稿、不重建容器 | Task 2 / IL-08 | `sidecar-section.test.cjs` 对应测试名 | ✅ `sidecar-section` 空 npm 子用例与筛选重绘容器引用相等断言、4.2s 草稿保留断言通过 | ✅ 独立复验通过（核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`；附条件项 N1–N4 已在后续 `02fb13607` 等收口提交中清零） |
+| AC-2 | 供应商页不再出现 Sidecar 插件管理大卡片；`index.html` 无 `sidecarHost`、`app.js` 无对应 `modDraw` 行，`TestCoreScriptBudget` 通过且 `app.js` codeBytes 不高于基线 | Task 2 / IL-08 | V2 + `git diff 9e3303a89..HEAD -- index.html app.js` | ✅ 测试断言 `index.html` 无 `#sidecarHost`、供应商页 `.sc-row` 为 0；`app.js`/`index.html` 各净删 1 行；`TestCoreScriptBudget` PASS | ✅ 独立复验通过（核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`；附条件项 N1–N4 已在后续 `02fb13607` 等收口提交中清零） |
+| AC-3 | Sidecar 卡片对齐已安装卡片紧凑布局（详情收起高度 ≤96px），含名称、版本、对话/服务标签、单行状态摘要、`启动`/`停止`（含 `need_config`）、可用性正确的 🌐、`查看供应商 →`（点击跳供应商页并定位/高亮 `sp-` 行） | Task 3 / IL-08 | `sidecar-section.test.cjs` | ✅ `sidecar-section` 断言卡片高度 ≤96px、`v1.0`、`need_config` Stop、🌐 URL、`.sc-goto-provider` 点击后出现 `.row.provider[data-id="sp-hermes"].sc-flash` 全过 | ✅ 独立复验通过（核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`；附条件项 N1–N4 已在后续 `02fb13607` 等收口提交中清零） |
+| AC-4 | `configEditable=false`（Program Files / readOnlyRoots）时私有配置区明确只读且不可提交，与后端 `SavePrivateConfig` 拒绝规则一致；`configEditable=true` 保存正常 | Task 1 & 3 / IL-08 | Go 测试 + `sidecar-section.test.cjs` | ✅ Go `TestPrivateConfigEditableMatchesSaveRefusal` + `sidecar-section` 对 `configEditable=false` 断言 `readOnly=true` 与保存按钮 disabled、可写行可编辑全过 | ✅ 独立复验通过（核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`；附条件项 N1–N4 已在后续 `02fb13607` 等收口提交中清零） |
+| AC-5 | `POST /api/sidecar/models` 仅更新 bridge 自有 provider 的 `Models`/`NoModels`/`Match`，保持 `Chat/Key/Headers/Proxy/Routing/Fallback/手动 Off` 不变，非自有 provider 拒绝；已登记 CLI parity `notYet` | Task 1 / IL-08 | `sidecar_test.go` + V2 + V4 | ✅ `sidecarbridge/bridge_exposure_test.go` 与 `sidecar_test.go` `TestSidecarModelsRouteAndExposureFields`（含 409/404/400 与 403 中间件）及 V4 parity 全过 | ✅ 独立复验通过（核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`；附条件项 N1–N4 已在后续 `02fb13607` 等收口提交中清零） |
+| AC-6 | 暴露模型面板支持勾选子集、搜索保勾选、全不选（`noModels=true`）、恢复默认（清 `noModels/match`）、`Match` 输入；保存后卡片显示有效暴露数 `exposedCount` 与上游过滤后总数；面板草稿不被 4s 轮询或折叠破坏 | Task 4 / IL-08 | `sidecar-unit.test.cjs` + `sidecar-section.test.cjs` | ✅ `buildExposurePayload` 单测与浏览器 `exposure` 子用例（子集、搜索保隐藏勾选、轮询/折叠保草稿、全不选、恢复默认、Match-only）全过 | ✅ 独立复验通过（核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`；附条件项 N1–N4 已在后续 `02fb13607` 等收口提交中清零） |
+| AC-7 | 用户在 magpie 把某插件勾成 `noModels=true`（0 个模型）后，`bridge.Reconcile` 不把它改判为 `service`、不停 sidecar 进程、不触发 `turnOffOwned`（仅保留该 provider 已无对外模型）；重启换 token 后勾选仍保留 | Task 1 / IL-08 | Go 测试（`sidecar_test.go` / bridge 测试） | ✅ `TestBridgeModelExposureSelectNoneKeepsProcessChatAndOffUntouched` 与 `TestBridgeSetModelExposurePreservesFieldsAndSurvivesRotation` `-race` 全过 | ✅ 独立复验通过（核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`；附条件项 N1–N4 已在后续 `02fb13607` 等收口提交中清零） |
+| AC-8 | 新可见字符串全部经 `t()` 并在 `i18n.js` 五种目标语言齐全、键全局唯一；i18n Go/JS 守卫通过 | Task 3 & 4 / IL-08 | V5 + V6 | ✅ 新 4 个键 × 5 语言补齐；`i18n-keys`/`i18n-en-no-cjk` 与定向 Go 翻译测试全过 | ✅ 独立复验通过（核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`；附条件项 N1–N4 已在后续 `02fb13607` 等收口提交中清零） |
+| AC-9 | 不改 `provider.json` 顶层 `expose_all/exposed_models`、不启动真实 B 插件、不动 `movers`/`retiredBuiltins`/`provider.go`/`go.mod`/预算常量/`.gitignore`，工作区与提交边界干净 | 全部 / IL-08 | `git diff` 与 `git status` 审查 | ✅ 各 commit 显式 `git add` 对应文件，`git diff` 未触 `provider.json` 顶层字段/movers/预算常量/`go.mod`/`.gitignore`，工作区干净 | ✅ 独立复验通过（核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`；附条件项 N1–N4 已在后续 `02fb13607` 等收口提交中清零） |
 | AC-10 | 阶段 1 通过后，在基于真实落地 commit 编写的阶段 2 计划中细化并完成：`sp-` 模型行来源标识与状态显示优化、`Chat`/`Key` 连接参数只读防手改、从模型源行反向跳回插件卡片高亮（属后续阶段验收口径，本阶段不提前标绿） | 后续阶段 / IL-08 | 下一阶段计划与验收 | 下一阶段处理 | 下一阶段处理 |
 
 ## 7. 风险与降级方案
@@ -200,4 +200,19 @@
 
 ## 9. 验收记录（独立验收后由主会话回填）
 
-> 待阶段 1 实施自证完成并经独立 `phase-acceptor` 验收后回填。`IL-20261228-08` 跨本计划（阶段 1）与阶段 2（模型源行归属打磨），只有两阶段验收口径全部达成才将该 IL 关闭并移出 `OPEN.md`。
+### 第 1 轮独立复验（验收核对 HEAD `b7f227c05a547e9cc1bff75523c17190c7005f4c`，复跑时间 2026-12-28 16:18–16:23）
+
+- **验收方角色**：全新独立只读子代理 `phase-acceptor`（未参与实现，未改任何文件或 git 状态，未停启任何 localhost 服务；临时 HOME 均清理，复跑前后工作区 `git status` 与 `go.mod/go.sum` diff 全空）。
+- **独立复验结论**：**有条件通过**（AC-1～AC-9 主路径全 ✅；AC-10 属阶段 2 不计本次；条件项均为非阻塞的文案/文档/测试细节 N1–N4）。
+- **独立复跑实测**（沙箱 + `GOPROXY=off` + `-mod=readonly` 串行）：
+  - V1 `gofmt -l` 空；V2 GUI `-race` 定向 exit 0（`ok 1.758s`）；V3 两包 `-race` exit 0（`sidecarhost 9.728s`、`sidecarbridge 3.764s`）；V4 CLI parity exit 0（`ok 1.069s`）；定向 Go 翻译测试（2.350s）与 `internal/uilang`（1.210s）全 PASS；V6 node 守卫+单测 **21/21 PASS**（47.02s）；V7 浏览器测试 **6/6 PASS**（35.02s，实际内核为系统 Edge Chromium；验收方如实记录首次误给浏览器套临时 HOME 导致 Edge 启动失败一次，恢复原环境变量后重跑即 6/6 通过）；V8 相邻基线 **24/24 PASS**（71.13s）；V9 Linux vet exit 0。
+  - V5 全包未重跑（避免重复花 8 分钟证明环境超时），改为单独复跑执行方报告的 4 个红测试（17.08s 内全部复现，确认与 Sidecar diff 无关）：两个分配预算基线红、`TestStateSaysGatewayMode`（Windows KnownFolder 检出真实 `~\.zcode` 配置）、`TestGatewayHeldByAContainer`（测试断言全过，仅 Windows TempDir 清理 `unlinkat ... magpie.exe Access is denied` 句柄延迟竞态）。验收方独立裁定：**V5 环境/基线限制不构成阶段 1 代码回归阻塞**；建议把 `TestGatewayHeldByAContainer` 证据补录进 `IL-20261228-04`（已照办）。
+- **diff/红线审查结论**：4 个代码 commit 单目标无串提交，body 均带红→绿证据与 `Issue-Log:`；预算常量、`app.js`（净减 1 行）、`provider.go`、movers、`go.mod`、`.gitignore` 全零改动；`/api/sidecars` 不含 token；`PrivateConfigEditable` 与 `SavePrivateConfig` 共用同一函数；`NoModels` 全不选不影响 `chat` 分类和进程；模型面板草稿不被轮询/折叠破坏。
+
+### 条件项 N1–N4 收尾记录（主会话闭环）
+
+- 代码与测试修复 commit **`02fb136072172899a4dc86dc435cb15c8ccaa9f4`**（`sidecar: fix unowned error text and scroll to bridged row`）：
+  - N1：`sidecar.js` 抽出导出 `errorTextKey`，`provider_not_owned` 改用专属 5 语言新键（`This model source is no longer owned by this Sidecar plugin; refresh and retry`），`bridge.go` 注释归位。红→绿：单测 `errorTextKey undefined` → 过；浏览器 409 实测旧代码显示 Program Files 只读原文 FAIL → 修后断言专属文案且不含 `Program Files` PASS。
+  - N3/N4：`gotoSidecarProvider(p, ev)` 透传点击事件接入 `window.scrollOnPurpose(ev, 3000)` 并在 3s 观察窗口内定时 `scrollIntoView({ block: "nearest" })` 防止 `renderProviders` 还原 `scrollTop`。红→绿：420px 视口目标行初始在 `top: 587.8 bottom: 638.1` 屏外 FAIL → 修后滚入视口断言 PASS。同步去掉筛选按钮 `if` 软跳过改硬断言、修 `sidecar-section.test.cjs` 连写与末尾换行。
+  - 复跑绿态：node 单测+i18n/nav 守卫 **22/22 PASS**；`sidecar-section` 浏览器 **7/7 PASS**（40.5s，Edge Chromium）；`sidecarbridge` `-race`（14.472s）与 GUI Sidecar/预算 `-race`（2.183s）PASS；`git diff --check` 干净。
+- 文档条件项 N2 修复（与本回填同一纯文档 commit）：更新 `docs/subsystems/gui-shell.md` 为「插件 → 已安装」挂载说明；更新 `plans/README.md` 索引状态并新增阶段 2 草稿计划行；恢复本计划 §5 的 V2 行并去掉表格中空行；整理 `docs/issue-log/2026-12-28.md` IL-08 的关联计划描述、时间线顺序、双反引号与完整状态流转表。分组在 Installed 页的实际位置为底部（Bun footer 之后），符合 AC-1「底部存在」口径，特此说明对齐计划 Task 2 文字。

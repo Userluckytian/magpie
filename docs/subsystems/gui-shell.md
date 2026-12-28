@@ -36,9 +36,11 @@ three.
 
 ## Sidecar plugin host (third plugin kind)
 
-Providers also render a separate Sidecar plugins block (`#sidecarHost` in
-`index.html`, lazily loaded `assets/sidecar.js` via `modDraw` at the end of
-`renderProviders`, outside `#providers` and `#offProviders`). Its routes
+Plugins › Installed renders a separate foldable Sidecar plugins group at the
+bottom of Installed (singleton `#sidecarInstalledHost` kept inside `out` for
+`replaceKeeping` by lazily loaded `plugininstalled.js`, which lazy-imports
+`assets/sidecar.js` via `mountSidecarGroup`; `index.html` and `app.js` carry no
+Sidecar mount on Providers). Its routes
 `/api/sidecars` and `/api/sidecar/*` are registered in `sidecar.go` through
 `providerRoutes`; the controller owns the singleton `sidecarhost.Manager`
 and `sidecarbridge.Bridge` (idle unless a directory is configured). `POST
