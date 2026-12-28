@@ -305,6 +305,18 @@ Each result says whether the key was refused that model (`refused`, `keyLacksMod
 
 A provider being added is tested before its Save (star_flow_ai on X: a model could be tested only once the provider was saved and its form opened again). The custom provider's Add form has Test models beside Fetch models, for the models typed or picked, and a fetched chip's right-click tests that model alone; a preset's Add form has Test under Endpoints. The Endpoints list is on a preset's Add form as in its saved editor, every protocol it serves with System One's among them, beside the *System One endpoint* field of a preset that also asks its own decision models (Vercel AI Gateway, OpenRouter, OpenCode Go and Zen, Ollama Cloud, Bailian's Token Plan, the local servers); only a decision API's own preset (`decideOnly`: TypeSafe Jev, the Vercel and Cloudflare Jevs, the decision presets) has none, its *Jev endpoint* or *System One endpoint* field alone. Before, every preset with a decision URL hid the list on Add, so Vercel AI Gateway's form showed the System One field alone, read as the only way it could be added (jjiabdhhdhjiann on X). `decide-endpoint-label.test.cjs`. They post `POST /api/provider/test` with `new`, no id, and the form as it stands (`asTyped`, with `preset`, `name` and `copyOf`), from [`formtests.js`](../../internal/gui/assets/formtests.js). The handler makes the provider the Save would (`unsavedProvider` in [`providers.go`](../../internal/gui/providers.go)): the copied provider with its key when `copyOf` is set, else the preset's, else none, then the typed fields. Its id is empty, so a result that writes back by id, such as a base URL answered only under `/v1` (`setV1`), never reaches a saved provider. The custom form takes that `/v1` into its URL itself (`onV1`), and nothing is saved until Save. `TestUnsavedProviderIsTested` and `provider-add-test.test.cjs` cover it.
 
+## Sidecar-bridged custom providers
+
+When a user configures and explicitly starts a chat-classified Sidecar plugin
+on the custom branch, `internal/sidecarbridge` writes or updates an ordinary
+custom OpenAI provider (`sp-` prefixed ID, `BaseAPI: "chat"`, `Chat` pointing
+at the sidecar's current loopback `/v1` URL, `Key` holding the live
+`PLUGIN_AUTH_TOKEN`). Only `Chat`, `Key` and `Website` are refreshed on
+reconnect — the user's `Models`, `Proxy`, `Routing` and manual `Off` choices
+stay untouched, and service-only sidecars (`sidecar-launcher`, empty or
+`echo`-only model lists) are never exposed as chat providers. See [Sidecar
+plugins](sidecar-plugins.md).
+
 ## Remote magpie
 
 The `remote-magpie` preset is of its own kind, `KindRemote` (`remote`), not

@@ -71,7 +71,7 @@
 | # | 命令 | 目的 / 期望 | 实测结果（执行方填） |
 |---|------|-------------|----------------------|
 | V1 | `gofmt -l <改动 Go 文件>` | 无输出 | <结果或未运行原因> |
-| V2 | `<临时 HOME 沙箱测试命令，如 go test -tags nogui ./internal/<pkg>/...>` | 相关包及守卫测试全过 | <结果> |
+| V2 | `<临时 HOME 沙箱测试命令，如 go test -mod=readonly -tags nogui ./internal/<pkg>/...>` | 相关包及守卫测试全过 | <结果> |
 | V3 | `go vet -mod=readonly ./...`（或按范围注明未全量理由） | 编译期静态检查通过，不改写 go.mod | <结果> |
 | V4 | `<GOOS=linux / GOOS=windows go vet -mod=readonly ...>` | 跨平台编译测试文件无系统调用错误，不改写 go.mod | <结果> |
 | V5 | `<go test -mod=readonly -tags nogui ./... 或 GUI/i18n/site 守卫命令>` | 全量/受影响面守卫通过（同机不并行跑多套） | <结果或未运行原因> |

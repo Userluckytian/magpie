@@ -8,6 +8,7 @@ These pages describe current responsibilities, runtime paths, state, and contrac
 | Built-in plugins: registry, lifecycle, plugins.yml, presets, settings schemas, the window's kernel (slots, error boundary, kit) | [Plugin runtime](plugin-runtime.md) |
 | Plugins that run on the gateway's requests and replies | [Gateway middleware](gateway-middleware.md) |
 | Tools that plugins give, offered to every agent as an MCP server | [Plugin tools](plugin-tools.md) |
+| Sidecar plugins (`--provider-serve` external processes) | [Sidecar plugins](sidecar-plugins.md) |
 | Plugins that await context recall and observe completed replies | [Asynchronous gateway request hooks](gateway-request-hooks.md) |
 | Claude subscription turns across Claude Code runs | [Claude subscription bridge](claude-subscription-bridge.md) |
 | Driving an agent's interactive terminal UI in a pseudo-terminal of magpie's own | [TUI driving](tui-driving.md) |

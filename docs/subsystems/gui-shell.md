@@ -34,6 +34,21 @@ three.
 | The terminal with no agents | `magpie tui` decides gateway mode as `magpie web` does (`gatewaymode.Decide`: Settings' On or Off, then `--gateway`, a container that runs magpie as its app, no agent found here), and in it leaves the Agents page out, the keys numbering the pages shown. In gateway mode, or with no agent to set, it opens on Providers; it used to quit with "no supported agents found", which left a server or a container with no terminal pages at all (sppp on Discord). The Agents page with no agent on it (gateway mode turned off) says in one line that other computers' agents connect through Remote magpie or `magpie agent config`, and a row's keys do nothing there; `magpie ls` with no agent names `magpie agent config <agent> --gateway`. See `TestNoAgentsOpensOnProviders`, `TestTUIGatewayModeFollowsSettings`, `TestTUIGatewayFlag` and `TestListNoAgentsSaysAgentConfig`. | [`tui.go`](../../internal/tui/tui.go), [`gatewaymode.go`](../../internal/gatewaymode/gatewaymode.go) |
 | The app quitting | A Quit the user chooses (the tray's Quit, the panel's and window's Quit, Command-Q on the Mac) while agents are connected to the gateway this process serves asks first (see [A Quit asks while agents go through magpie](#a-quit-asks-while-agents-go-through-magpie)). Closing the window only hides it: magpie stays in the menu bar or the system tray and the gateway keeps serving, on Windows too. | [`quitask.go`](../../internal/gui/quitask.go), [`quitask_app.go`](../../internal/gui/quitask_app.go), [`quitask.js`](../../internal/gui/assets/quitask.js) |
 
+## Sidecar plugin host (third plugin kind)
+
+Providers also render a separate Sidecar plugins block (`#sidecarHost` in
+`index.html`, lazily loaded `assets/sidecar.js` via `modDraw` at the end of
+`renderProviders`, outside `#providers` and `#offProviders`). Its routes
+`/api/sidecars` and `/api/sidecar/*` are registered in `sidecar.go` through
+`providerRoutes`; the controller owns the singleton `sidecarhost.Manager`
+and `sidecarbridge.Bridge` (idle unless a directory is configured). `POST
+/api/sidecar/open-panel` validates a loopback panel URL server-side and
+returns it to the page, which opens it through the existing `api("open")`
+path (system browser on desktop, `window.open` in `magpie web`). On quit,
+`OnShutdown` calls `shutdownSidecars()` right after `stopServing()` and
+before the `handedOver` early return so owned sidecar trees are ended before
+a replacement version starts. See [Sidecar plugins](sidecar-plugins.md).
+
 ## Agent installation
 
 The Agents page reads `GET /api/agents/install` as an object with `agents`,

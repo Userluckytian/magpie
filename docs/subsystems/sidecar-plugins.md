@@ -1,0 +1,308 @@
+# Sidecar plugins (external provider-serve processes)
+
+Sidecar plugins are magpie's third kind of plugin runtime, alongside built-in
+`pluginrt` plugins ([plugin runtime](plugin-runtime.md)) and OpenCode/Bun
+community plugins ([provider and plugin ownership](provider-plugins.md)).
+A sidecar plugin is an external directory `<pluginsDir>/<id>/` holding a
+`provider.json` manifest and an executable that speaks the `--provider-serve`
+contract. magpie starts and supervises those processes, exposes their
+OpenAI-compatible chat endpoints as ordinary custom providers, and offers a
+per-plugin globe button that opens each plugin's own web control panel.
+
+Nothing in this subsystem is registered in `plugins.json`, `plugins.yml`,
+`pluginrt`, or `internal/plugin`, and no `provider.Provider` fields are added.
+`main` syncs official code while local sidecar work lives on the custom branch.
+
+## Responsibilities, boundaries and sources of truth
+
+| Part | Responsibility | Source of truth / code |
+| --- | --- | --- |
+| Manifest & loopback URL rules | Parse `<id>/provider.json`; validate `id == directory name`, `api_version == 1`, `filepath.IsLocal(entry)` and existing non-directory entry file; strip UTF-8 BOM on read; `expose_all` defaults to `true` when omitted; compute loopback panel base URL | [`manifest.go`](../../internal/sidecarhost/manifest.go) (`LoadManifest`, `Manifest.PanelBaseURL`, `PrivatePorts`, `IsLauncher`, `IsSafeLoopbackURL`) |
+| Atomic state & private config writes | Read/write magpie's own `sidecar.json` (`PluginsDir` defaults to `""`); atomically replace `provider_private_configs` with a `.bak-sidecar` backup, UTF-8 without BOM, mode 0600; refuse `Program Files` / `readOnlyRoots` paths with `ErrReadOnlyDir`; corrupt JSON is never overwritten | [`store.go`](../../internal/sidecarhost/store.go) (`LoadConfig`, `SaveConfig`, `SavePrivateConfig`, `writeAtomic`, `isProgramFilesPath`) |
+| Process supervision | Spawn `entry --provider-serve --port 0` with `PROVIDER_DIR`, `PROVIDER_CONFIG`, `PLUGIN_AUTH_TOKEN`; parse stdout JSON status lines; drain stderr; enforce ready timeout and backoff; precheck fixed ports and external `--provider-serve` processes; kill owned trees on `Stop`/`Close` | [`manager.go`](../../internal/sidecarhost/manager.go) (`Manager`, `NewManager`, `Start`, `Stop`, `Close`, `SetDir`, `Rescan`, `supervise`, `runChildOnce`), [`env.go`](../../internal/sidecarhost/env.go), built on `proc.StartTree` in [`tree.go`](../../internal/proc/tree.go) |
+| External process matching | Detect another host's `--provider-serve` process whose command line references this plugin directory (path boundary on directory prefix, exact `--provider-serve` field token); list processes via `proc.List` (Windows native Toolhelp, no PowerShell child process) | [`external.go`](../../internal/sidecarhost/external.go) (`findExternal`, `matchExternal`), [`list.go`](../../internal/proc/list.go) |
+| Provider bridge | Classify `chat` vs `service`; fetch `/v1/models` through a `Proxy: nil` transport; apply C-compatible model whitelist filtering; upsert custom OpenAI `Provider` rows with `sp-` IDs; track `autoOff` state in a dedicated state file; never touch unowned user providers | [`bridge.go`](../../internal/sidecarbridge/bridge.go) (`Bridge`, `New`, `Reconcile`, `Run`, `FilterModels`, `BridgeProviderID`) |
+| GUI API, lifecycle and panel URL | Own the GUI singleton manager/bridge, register the `/api/sidecar*` routes on `providerRoutes`' mux, close owned processes in `OnShutdown` before version-handover return, derive safe loopback panel URLs server-side | [`sidecar.go`](../../internal/gui/sidecar.go) (`sidecarController`, `sidecarRoutes`, `globalSidecarController`, `shutdownSidecars`, `buildSidecarPanelURL`), [`providers.go`](../../internal/gui/providers.go), [`app.go`](../../internal/gui/app.go) |
+| Providers-page section | Render the Sidecar block into static `<div id="sidecarHost" hidden>` via `modDraw` lazy `import("./sidecar.js")`; directory input, Start/Stop, private JSON editor and 🌐 button; single 4s interval paused while `document.hidden` | [`sidecar.js`](../../internal/gui/assets/sidecar.js), [`index.html`](../../internal/gui/assets/index.html), [`app.js`](../../internal/gui/assets/app.js) |
+
+State files in `appdir.Config()`:
+
+- `sidecar.json` (`Config`): `pluginsDir` (default `""` = disabled) and per-id
+  `plugins` (`enabledByUser`, optional `forceKind` of `"chat"` or `"service"`).
+  It never holds `PLUGIN_AUTH_TOKEN`. `NewManager` fails if an existing file
+  is corrupt and never rewrites it.
+- `sidecar-bridge.json` (`bridgeState`): `owned` map from sidecar id to
+  `{providerId, autoOff}`. `sidecarbridge.New` fails on corrupt JSON rather
+  than resetting ownership and potentially taking over or enabling an
+  unrelated provider.
+
+## Process contract and state machine
+
+Spawn arguments, environment and `cwd` match opencode2api's plugin contract:
+
+- `argv`: `<entry absolute path> --provider-serve --port 0`
+- `cwd`: plugin directory absolute path
+- environment (merged over parent env, case-insensitive key replace in
+  `mergeEnv`): `PROVIDER_DIR`, `PROVIDER_CONFIG` (absolute `provider.json`
+  path), and `PLUGIN_AUTH_TOKEN` (32 random bytes base64url per spawn, from
+  `crypto/rand` in `newToken`).
+
+stdout is read line by line (scanner buffer up to 1 MiB):
+
+- `ready`: accepted only when `auth == token` (and non-empty token), `id` is
+  empty or equals manifest `id`, and `port` is in 1..65535. Sets `running`,
+  `port`, `baseURL = http://127.0.0.1:<port>` and in-memory `token`, and
+  disarms the ready timeout. Later `ready` lines from the same process update
+  port and token again.
+- `need_config`: sets state `need_config` with `hint` in `detail`, disarms the
+  ready timeout and **keeps the process alive**; a later `ready` on the same
+  process transitions it to `running` (same PID).
+- `fatal`: records `fatal` detail, kills the process tree and returns for
+  backoff restart (only while the user still wants it running).
+- Any non-JSON line or JSON `state` outside those three values is ignored and
+  never restarts or perturbs the instance (`TestManagerNoisyStderrAndNonStatusLines`).
+
+stderr is continuously drained into a 64 KiB `ringTail` so large log bursts
+cannot fill an OS pipe and stall the child. Error `detail` strings run through
+`cleanDetail` which replaces occurrences of the runtime token with `***` and
+caps output at 500 runes. `Snapshot` (`types.go`) has no token field and
+serializes without it (`TestManagerSavePrivateConfigLiveAndSnapshotNoToken`).
+
+| State | Meaning | Typical transitions |
+| --- | --- | --- |
+| `stopped` | Not running (also after `Stop` or `Close`) | `Start` → `starting` |
+| `starting` | Spawned or restarting, before `ready` / `need_config` | `ready` → `running`; `need_config` → `need_config`; timeout/exit/`fatal` → `error` (then backoff → `starting`) |
+| `running` | Live HTTP base URL known and token verified | `need_config` (state reported when not running) or exit → `error` / backoff → `starting`; `Stop` → `stopped` |
+| `need_config` | Plugin asked for configuration and stays alive | later `ready` → `running`; `Stop` → `stopped` |
+| `conflict` | Refused before spawn: fixed port busy (`port_conflict`) or external `--provider-serve` process found (`external_running`) | user clicks `Start` again after resolving conflict → `starting` |
+| `error` | Last attempt failed/timed out or child exited unexpectedly; auto-restart pending if `wantRun` | backoff timer fires → `starting` (new attempt); `Stop` → `stopped` |
+
+Backoff and timing (defaults in `NewManager`, overridable in tests):
+
+- Ready timeout before first `ready`/`need_config`: 15 s (`ReadyTimeout`).
+- Crash/failure backoff: `BackoffBase` (1 s) doubling up to `BackoffMax`
+  (60 s); uptime at least `MinStable` (30 s) resets backoff to base.
+- `Stop` persists `enabledByUser: false` first, clears `wantRun`, cancels the
+  cycle context and kills `proc.Tree` outside the lock, then waits on the
+  cycle's `done` channel (bounded by caller `ctx` and 8 s). An intentional
+  `Stop` never triggers a crash respawn.
+- `Close` marks the manager closed, stops the background scan ticker and
+  closes all remaining owned cycles. `Stop`/`Close` only ever act on PIDs and
+  process trees owned by this `Manager`.
+
+Locking and concurrency rules:
+
+- `m.opMu` serializes `Start`, `Stop`, `SetDir` and `Close`.
+- `m.mu` guards runtime `items`, `settings` and `closed`; it is never held
+  across process `Wait`, `Kill`, network calls, sleeps or disk `SaveConfig`.
+- `m.cfgMu` serializes `sidecar.json` read-modify-write and is **never**
+  acquired while holding `m.mu`; `persistSetting` releases `cfgMu` before
+  taking `m.mu`.
+- `lineQueue` uses a slice mutex plus a cap-1 signal channel, so the stdout
+  reader goroutine never blocks on a full notification channel and never
+  drops queued lines.
+- `OnChange` (`Deps.OnChange`) is always invoked outside `m.mu`. In the GUI
+  singleton it calls `bridge.Notify()`, which does a non-blocking send into a
+  cap-1 channel consumed by `bridge.Run(ctx)`; bridge reconciliation never
+  runs inside the manager's lock.
+
+## Coexistence, exclusivity and safety constraints
+
+- **No auto-start**: `NewManager` and `SetDir` never spawn processes — even if
+  `sidecar.json` previously saved `enabledByUser: true`
+  (`TestManagerDoesNotAutoStartOnNewOrSetDir`). `SetDir` requires an absolute
+  existing directory (or `""` to clear) and does not launch what it scans.
+- **Conflict refusal without touching external processes**: before spawning,
+  `Start` probes every `PrivatePorts` port (`panel_port` and `require_ports`)
+  on `127.0.0.1` with a temporary TCP `net.Listen`; a busy port produces
+  `StateConflict`, `errorCode = "port_conflict"`, sentinel `ErrPortConflict`,
+  and zero spawns. `FindExternal` (default `findExternal`, matching via
+  `matchExternal`) reports another process running `--provider-serve` from
+  the same plugin directory (`external_running` / `ErrExternalRun`). Neither
+  case kills or stops any external PID. Consequence: to run a plugin in
+  magpie, stop that plugin in opencode2api (or its other host) first.
+- **`Program Files` read-only rule**: `SavePrivateConfig` refuses any target
+  path containing a `Program Files` or `Program Files (x86)` segment
+  (case-insensitive) and any configured `readOnlyRoots` path with
+  `ErrReadOnlyDir` (surfaced as HTTP 403 code `readonly_dir`). It also
+  refuses to parse or write corrupt `provider.json` files and leaves their
+  bytes untouched. Top-level fields (`id`, `entry`, `exposed_models`, …) are
+  never modified by private-config saves; `provider_private_configs` is
+  replaced as a whole object so removed keys stay removed.
+- **Runtime tokens stay in memory**: `BridgeToken` is used only by
+  server-side bridge HTTP calls. `/api/sidecars` returns neither tokens nor
+  `provider_private_configs` (`TestSidecarRoutesListOmitsTokensAndPrivate`).
+  Opening a panel URL never includes a `key` query parameter.
+
+## Provider bridge behavior (`internal/sidecarbridge`)
+
+`Bridge` classifies and synchronizes on `Reconcile(ctx)`, triggered by
+`Run(ctx)` on start, on `Notify()` and every 15 s. In tests `Reconcile` is
+called directly without starting `Run`.
+
+Classification (`kind`):
+
+1. `Snapshot.ForceKind == "service"` → `service`; `ForceKind == "chat"` forces
+   chat candidacy.
+2. Without a `ForceKind` override, a launcher manifest (`command` non-empty
+   in private config, i.e. `sidecar-launcher.exe`) is always `service` — no
+   `/v1/models` call is made and no chat provider is created or kept on.
+3. For other running sidecars, fetch `GET <baseURL>/v1/models` with
+   `Authorization: Bearer <PLUGIN_AUTH_TOKEN>` using a transport with
+   `Proxy: nil` (never proxied through env/system proxy) and `ModelsTimeout`
+   (default 5 s). Non-200, network error or missing `data` array is an
+   **unknown** read: record `Status.ModelsError`, keep prior kind and leave
+   provider state untouched (`TestBridgeModelsFetchFailureIsUnknownNotService`).
+   A present `data: []` array is a genuine empty model list → `service`.
+4. Apply `FilterModels` (C's `filterAllowed` semantics): when `ExposeAll` or
+   `len(ExposedModels) == 0`, expose all returned models; otherwise intersect
+   with `ExposedModels`, matching and stripping the `<id>/` prefix so stored
+   `Provider.Models` are bare upstream model IDs. Empty result or sole model
+   `"echo"` (unless `ForceKind == "chat"`) → `service`.
+
+For `chat` plugins:
+
+- Provider ID is `BridgeProviderID(sidecarID)` — canonical lowercase slug
+  `"sp-" + sidecarID` (hash-suffixed `sp-…` fallback for IDs with no ASCII
+  alphanumeric content), satisfying `provider.Save`'s slug rule.
+- If a provider with that exact `ID` already exists (`provider.All()` scan)
+  and is not in bridge `owned` for this sidecar, the bridge refuses to modify
+  it and reports `Status.ErrorCode = "provider_id_conflict"`
+  (`TestBridgeDoesNotHijackUserProviderWithSameID`).
+- First creation writes `provider.Provider{ID, Name: snap.Name + " (Sidecar)",
+  Chat: baseURL + "/v1", Key: token, BaseAPI: "chat", Models: models, Off: false,
+  Website: panelURL}` via `provider.Save`, and records ownership in `owned`.
+- Later reconciles on a bridge-owned provider update **only** `Chat`, `Key`,
+  `Website` and (when `autoOff` is set) `Off = false`. User-set `Models`,
+  `Proxy`, `Routing`, `Fallback`, headers and manual `Off = true` are left
+  intact.
+- When a sidecar stops, changes classification to `service`, or disappears
+  from `List()` (directory cleared or switched), `turnOffOwned` sets `Off =
+  true` on bridge-owned providers that were on and marks `autoOff = true` in
+  `sidecar-bridge.json`. A provider the user had already turned off keeps
+  `autoOff = false` and stays off after restart. After saves `provider.Changed()`
+  invalidates held caches (`TestBridgePreservesUserEditsOnTokenRotationAndClearsDir`).
+
+Verified end-to-end with a real fake sidecar child process and magpie's real
+`gateway.New().Handler()` in
+[`e2e_test.go`](../../internal/sidecarbridge/e2e_test.go): requests to
+`sp-…/m1` reach the sidecar with the current Bearer token and bare model
+`"m1"` before and after stopping/restarting the sidecar with a new port and a
+new random token, while user `Proxy` and `Models` picks survive.
+
+## GUI API routes and panel opening
+
+All seven routes are registered with literal `mux.HandleFunc` patterns in
+[`sidecar.go`](../../internal/gui/sidecar.go) via `providerRoutes` and listed
+in `notYet` in [`settings_parity_test.go`](../../internal/cli/settings_parity_test.go)
+(guarded by `TestEveryRouteIsNamedForTheCLI` in
+[`route_cli_named_test.go`](../../internal/gui/route_cli_named_test.go) and
+`TestEveryRouteHasACommandOrIsNamed`). Like other `/api/` routes they sit
+behind `noFramedAPI` (rejects `Origin: null`, frame destinations and
+cross-site fetches) and `appPageOnly` (window name header plus
+`X-Magpie-Window` key on non-GET writes), tested in
+`TestSidecarRoutesFramedAndWindowKeyProtection` in
+[`sidecar_test.go`](../../internal/gui/sidecar_test.go).
+
+| Route | Request body / query | Behavior & errors |
+| --- | --- | --- |
+| `GET /api/sidecars` | none | `200 {pluginsDir, plugins: [...]}` from in-memory snapshots merged with bridge `Status` (`kind`, `models`, `modelsError`, `providerId`). `panelAvailable` is true iff running with non-empty panel base URL. No tokens, no private map. |
+| `POST /api/sidecar/dir` | `{dir}` | `Manager.SetDir` (absolute existing directory or `""`); reconciles bridge so old owned providers turn off; **never spawns** anything. `400 invalid_dir` on bad path. |
+| `POST /api/sidecar/start` | `{id}` | Calls `Manager.Start`; returns `starting`/`running` snapshot immediately. `409 port_conflict`, `409 external_running`, or `400 start_failed` on failure. |
+| `POST /api/sidecar/stop` | `{id}` | Calls `Manager.Stop` (bounded wait for owned tree exit); returns `stopped` snapshot. |
+| `GET /api/sidecar/config` | `?id=` | Returns `{id, private}` (the plugin's `provider_private_configs`) for the on-demand editor; `404 unknown_plugin`. May contain plugin's own keys — only called after explicit user click on Edit. |
+| `POST /api/sidecar/config` | `{id, private}` | Body limited to 1 MiB; calls `Manager.SavePrivateConfig`; `403 readonly_dir` for Program Files / read-only roots, `400 save_failed` for write/read errors. |
+| `POST /api/sidecar/open-panel` | `{id}` | Rejects presence of any `url` field with `400 url_not_allowed`. Derives loopback URL server-side and returns `200 {url}`. Returns `409 panel_unavailable` when stopped, no panel configured, or `panel_url` is unsafe/non-loopback. |
+
+`buildSidecarPanelURL` requires the plugin to be running and uses
+`Manifest.PanelBaseURL` in priority order:
+
+1. `provider_private_configs.panel_url` if non-empty — must be a valid
+   `http` loopback URL (`127.0.0.1`, `localhost`, `::1`) with a valid port,
+   no userinfo and no unsafe characters. If present but invalid or
+   non-loopback it returns `""` (no silent fallback to a different port).
+   For `sidecar-launcher` plugins this points straight at `panel_url`
+   (e.g. `http://127.0.0.1:28000/`) without a 302 hop that would drop query
+   parameters.
+2. Otherwise `panel == "sidecar"` with the **current** live `BaseURL` (dynamic
+   port, re-read on every click so restarts never open a stale port).
+3. Otherwise `panel_port` (`http://127.0.0.1:<port>/`).
+
+Query parameters added with `url.Values`: `gateway` (magpie gateway OpenAI
+base derived from `gateway.Addr()`, `/v1` appended if missing), `plugin` (the
+sidecar `id`) and, when non-empty, `models` (comma-separated
+`<providerId>/<model>` names). `key` is deliberately **never** included so
+magpie's gateway key does not end up in browser history. The final string is
+re-checked for quotes/angle brackets/whitespace and control injection.
+
+Frontend globe click (`sidecar.js`): calls `api("sidecar/open-panel", {id})`
+then `api("open", {url})`. In desktop windows `/api/open` calls `host.OpenURL`
+(Wails `Browser.OpenURL`, system default browser); in `magpie web` mode
+`api("open")` calls `window.open(url, "_blank", "noopener")`
+(`app.js` line 196). Because `url` is `http://127.0.0.1:...`, opening a panel
+in `magpie web` from **another computer** opens loopback on the viewer's
+machine — cross-machine panel proxying is intentionally not part of MVP.
+
+## GUI budgets, lifecycle and translations
+
+- `index.html` contains one static empty `<div id="sidecarHost" hidden></div>`
+  inside `#view-providers` after `#excluded` (zero script bytes, no hardcoded
+  text). `app.js` adds a single `modDraw("renderSidecarHost", () =>
+  import("./sidecar.js"), () => renderSidecarHost(), statusErr)` line at the
+  end of `renderProviders`. Measured `codeBytes` delta vs plan baseline is
+  **+100 B** on `app.js` and **+100 B** on core total (limits: ≤400 B and
+  ≤600 B; `core_budget_test.go` constants untouched, `TestCoreScriptBudget`
+  passes). `moduleMap` in `api.go` walks `staticFS()` automatically, so
+  `sidecar.js` is hashed and served without a list edit.
+- `sidecar.js` renders its own card and rows inside `#sidecarHost` and never
+  modifies `#providers` or `#offProviders`. Polling uses one module-level
+  interval (4 s) that returns immediately when `document.hidden` or the host
+  node is disconnected. Row DOM is redrawn only when the serialized plugin
+  list changed, so input focus and the open editor textarea survive polls.
+- GUI-visible strings use `t()` with keys in core `i18n.js` under `zh`,
+  `zh-TW`, `ja`, `de` and `ko`. New keys are unique across both `i18n.js` and
+  every `assets/plugins/*/i18n.js` (a first draft key `"Open control panel"`
+  collided with `plugins/library/i18n.js` and was replaced by core-owned
+  `"Open sidecar panel"`).
+
+## Verification
+
+Run Go commands in a temporary HOME (with `USERPROFILE` on Windows) and pinned
+`GOPATH`/`GOMODCACHE`/`GOCACHE` so tests never touch real agent or magpie
+config directories, and pass `-mod=readonly` so `go test`/`go vet` never
+rewrite `go.mod`.
+
+- Process and store tests with race detection:
+  `go test -mod=readonly -race -tags nogui ./internal/sidecarhost/ -count=1`
+  (tests compile `testdata/fakesidecar` once into the `testenv.RunIn` temp
+  home and clean it with the temp home; covers token echo rejection, noisy
+  stderr, `need_config` same-PID continuation, crash respawn and no respawn
+  after `Stop`, grandchild tree kill and absence from process list, fixed
+  port conflict keeping external listener alive, and `Program Files` write
+  refusal).
+- Bridge and real gateway round-trip tests with race detection:
+  `go test -mod=readonly -race -tags nogui ./internal/sidecarbridge/ -count=1`
+- GUI routes, security middleware, route parity, script budget:
+  `go test -mod=readonly -tags nogui ./internal/gui -run 'Sidecar|TestEveryRouteIsNamedForTheCLI|TestCoreScriptBudget' -count=1`
+  and `go test -mod=readonly ./internal/cli -run 'TestEveryRouteHasACommandOrIsNamed' -count=1`
+- Browser-free GUI source guards and sidecar pure unit test:
+  `node --test internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs internal/gui/tests/sidecar-unit.test.cjs`
+- Translation checks: `go test -mod=readonly ./internal/gui ./internal/uilang`
+- Cross-platform vet: `go vet -mod=readonly ./...`,
+  `GOOS=linux go vet -mod=readonly -tags nogui ./...` and
+  `GOOS=windows go vet -mod=readonly ./...`.
+
+## Deliberately not in MVP (future phases)
+
+- Taking over or stopping a running opencode2api-managed plugin automatically
+  (one-click handoff from C). Currently the user must stop the plugin in the
+  other host first, then click Start in magpie.
+- In-app Wails Webview windows (G2) or embedding panels into `magpie.page`
+  iframes (panels are opened in top-level browser tabs to avoid sandboxed
+  iframe `localStorage`/`Origin: null`/`X-Frame-Options` constraints).
+- Reverse proxying sidecar HTTP panels for remote `magpie web` clients, or
+  exposing non-chat APIs (`/v1/videos`, StoryStudio task endpoints).
+- Bridging pool balances or check-in into native magpie `auth.usage` /
+  `auth.checkin` cards via a community JS plugin.
+- Auto-starting saved `enabledByUser` sidecars on magpie startup, or running
+  the sidecar host in headless `magpie serve` outside GUI route registration.
