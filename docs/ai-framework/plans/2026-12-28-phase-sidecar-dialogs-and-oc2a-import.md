@@ -5,11 +5,11 @@
 - **目标（Goal）**：① 把「插件 → 已安装」Sidecar 卡片上内联展开的【编辑】（私有配置）与【暴露模型】改成居中 dialog 弹窗（对齐 40000 管理面弹窗：固定标题栏与底部操作区、正文滚动、`role="dialog"`/`aria-modal`），让卡片保持紧凑、模型选择不再拥挤；② 把 40000 opencode2api 管理面里的用户自定义供应商（`%APPDATA%\opencode2api-manager\config.json` 的 `providers` `type=custom` 条目）接入 magpie 现有「Import from other apps」导入流程，由用户勾选导入为 magpie 供应商。供应商页 Sidecar 插件区域保持现状不改（用户明确确认）。
 - **运行分支**：`custom-dev`
 - **基线 commit**：`3c7e8075a0e9c39600e1306c595837a796e3b922`
-- **计划验收 HEAD**：`6415581d633a9e3172ff9d8f8b2125375114950a`（待独立验收核对）
+- **计划验收 HEAD**：`c165c021e11fcf9a8999a8cfbb0e168540530e98`（独立验收核对）；非阻塞项清零提交 `a6ac9d844`；收口留痕为本计划 §9 所在文档提交
 - **关联 Issue-Log**：`IL-20261228-09`（Task 1：弹窗化）、`IL-20261228-10`（Task 2：opencode2api 自定义供应商导入）。关联已关闭 `IL-20261228-11`（定时任务/签到等兼容性咨询答复，无代码）；`IL-20261228-12`（OpenCode 菜单方向）处于**暂缓**，严禁纳入本阶段。`IL-20261228-04` 保持独立 `待处理`。
 - **运行模式**：交互式（计划经用户确认后再实施；实施后独立 `phase-acceptor` 验收）
 - **审查档位**：标准
-- **计划状态**：实施完成，待独立 `phase-acceptor` 验收（Task 1 `1e295991c`；Task 2 `10bb18ce0`、`6415581d6`）
+- **计划状态**：已通过（独立验收「有条件通过」，C1–C4 已在 `a6ac9d844` 清零；2026-12-28 关闭）
 - **创建日期**：2026-12-28 18:22 (Asia/Shanghai)
 
 ## 1. 阶段开头：上阶段遗留（硬性小节）
@@ -71,7 +71,7 @@
 
 ### Task 1：Sidecar「编辑」「暴露模型」居中 dialog 弹窗（IL-20261228-09）
 
-- **状态**：已完成（commit `1e295991c`，自证通过，待独立验收）
+- **状态**：已通过（commit `1e295991c`；C4 测试覆盖已在 `a6ac9d844` 补齐）
 - **关联 Issue-Log**：`IL-20261228-09`
 - **目标文件**：`internal/gui/assets/sidecar.js`、`internal/gui/assets/app.css`（或 sidecar 自注入样式）、`internal/gui/tests/sidecar-section.test.cjs`（及必要的辅助测试）、`docs/subsystems/sidecar-plugins.md`
 - **行为契约**：
@@ -88,7 +88,7 @@
 
 ### Task 2：opencode2api 用户自定义供应商导入源（IL-20261228-10）
 
-- **状态**：已完成（commits `10bb18ce0`、`6415581d6`，自证通过，待独立验收）
+- **状态**：已通过（commits `10bb18ce0`、`6415581d6`；C1/C2 已在 `a6ac9d844` 补齐）
 - **关联 Issue-Log**：`IL-20261228-10`
 - **目标文件**：`internal/provider/importapps.go`（或新增 `internal/provider/import_opencode2api.go` 并注册进 `appReaders`）、新增 `internal/provider/import_opencode2api_test.go`、`internal/gui/assets/importapps.js`、`internal/gui/importapps.go`/测试（如需）、`docs/subsystems/providers-accounts.md`
 - **行为契约**：
@@ -123,11 +123,11 @@
 
 | 编号 | 验收标准（可观察、可复验） | 关联 Task / IL | 验证方式（命令或检查点） | 自证结果 | 独立验收结果 |
 |------|----------------------------|----------------|--------------------------|----------|--------------|
-| AC-1 | 插件→已安装点击【暴露模型】弹出居中 dialog（`role="dialog"`、`aria-modal="true"`、标题含插件名/暴露模型、右上角关闭），卡片内不再内联展示暴露面板；模型清单在独立滚动区（高度大于原 220px 且不溢出弹窗），搜索/全选/全不选/恢复默认/通配符/保存 payload 与旧行为一致 | Task 1 / IL-09 | V6 浏览器断言 | 通过：`1e295991c`，V6 7/7 pass | |
-| AC-2 | 点击【编辑】弹出居中 dialog（标题含插件名与 `provider_private_configs`），JSON 编辑区可编辑/`configEditable=false` 只读禁用保存并提示；保存/取消/错误显示等价现状；Esc 关闭、遮罩点击不关闭、4s 轮询不销毁打开弹窗与草稿 | Task 1 / IL-09 | V6 浏览器断言 | 通过：`1e295991c`，V6 7/7 pass（标题、只读/可写、保存/关闭、Esc/遮罩、4s 轮询保草稿均覆盖；验收补充项 C4 已在清零提交补齐） | |
-| AC-3 | `ImportSources()` 出现 `opencode2api` 源（`asked=true` 不参与 discovery），读取 `%APPDATA%\opencode2api-manager\config.json` 的 `custom` 条目并按映射表生成 magpie Provider（协议 URL/BaseAPI、多 Key、Models、Routing、Proxy、Off）；缺失文件 `Found=false` 不报错；未知协议可读 Skip | Task 2 / IL-10 | V2 Go 测试 | 通过：`10bb18ce0`，V2 `ok`（12.848s） | |
-| AC-4 | `/api/importapps` 输出中 `opencode2api` 条目密钥已掩码/清空；POST 导入时服务端按 Ref 重读配置；测试过程中源文件字节未变；导入弹窗 tab 显示图标且可正常勾选导入 | Task 2 / IL-10 | V2/V3 Go 测试 + V6（若加页面断言） | 通过：V2/V3 `ok`；`import-opencode2api.test.cjs` 12/12 pass（6 语言 × 2 宽度，图标/勾选/off 未勾选/跳过禁用/picks） | |
-| AC-5 | 两侧既有测试不回归：`sidecar-unit`/i18n/nav 守卫、`sidecar-section` 全部旧行为、预算/路由守卫、CLI parity 全过；「供应商→Sidecar 插件」区域无 diff；`app.js`/`index.html`/`provider.go`/预算常量/`go.mod`/`.gitignore` 无改动；相关文档同步 | Task 1+2 | V1–V8 | 通过：V1–V8 全过，红线文件零改动，文档已同步 | |
+| AC-1 | 插件→已安装点击【暴露模型】弹出居中 dialog（`role="dialog"`、`aria-modal="true"`、标题含插件名/暴露模型、右上角关闭），卡片内不再内联展示暴露面板；模型清单在独立滚动区（高度大于原 220px 且不溢出弹窗），搜索/全选/全不选/恢复默认/通配符/保存 payload 与旧行为一致 | Task 1 / IL-09 | V6 浏览器断言 | 通过：`1e295991c`，V6 7/7 pass | ✅ 通过（独立验收：V6 7/7） |
+| AC-2 | 点击【编辑】弹出居中 dialog（标题含插件名与 `provider_private_configs`），JSON 编辑区可编辑/`configEditable=false` 只读禁用保存并提示；保存/取消/错误显示等价现状；Esc 关闭、遮罩点击不关闭、4s 轮询不销毁打开弹窗与草稿 | Task 1 / IL-09 | V6 浏览器断言 | 通过：`1e295991c`，V6 7/7 pass（标题、只读/可写、保存/关闭、Esc/遮罩、4s 轮询保草稿均覆盖；验收补充项 C4 已在清零提交补齐） | ✅ 通过（独立验收：Esc/遮罩/4s 轮询等；C4 清零后覆盖完整） |
+| AC-3 | `ImportSources()` 出现 `opencode2api` 源（`asked=true` 不参与 discovery），读取 `%APPDATA%\opencode2api-manager\config.json` 的 `custom` 条目并按映射表生成 magpie Provider（协议 URL/BaseAPI、多 Key、Models、Routing、Proxy、Off）；缺失文件 `Found=false` 不报错；未知协议可读 Skip | Task 2 / IL-10 | V2 Go 测试 | 通过：`10bb18ce0`，V2 `ok`（12.848s） | ✅ 通过（独立验收：V2 -race ok 12.667s） |
+| AC-4 | `/api/importapps` 输出中 `opencode2api` 条目密钥已掩码/清空；POST 导入时服务端按 Ref 重读配置；测试过程中源文件字节未变；导入弹窗 tab 显示图标且可正常勾选导入 | Task 2 / IL-10 | V2/V3 Go 测试 + V6（若加页面断言） | 通过：V2/V3 `ok`；`import-opencode2api.test.cjs` 12/12 pass（6 语言 × 2 宽度，图标/勾选/off 未勾选/跳过禁用/picks） | ✅ 通过（独立验收：GUI 测试 2/2、导入弹窗 10/10；C2 清零后 12/12） |
+| AC-5 | 两侧既有测试不回归：`sidecar-unit`/i18n/nav 守卫、`sidecar-section` 全部旧行为、预算/路由守卫、CLI parity 全过；「供应商→Sidecar 插件」区域无 diff；`app.js`/`index.html`/`provider.go`/预算常量/`go.mod`/`.gitignore` 无改动；相关文档同步 | Task 1+2 | V1–V8 | 通过：V1–V8 全过，红线文件零改动，文档已同步 | ✅ 通过（独立验收：V1–V8 全过，红线文件零改动） |
 
 ## 7. 风险与降级方案
 
@@ -168,8 +168,17 @@
 
 ## 9. 验收记录（独立验收后由主会话回填）
 
-- **验收日期 / 验收方角色**：待独立 `phase-acceptor` 验收
-- **验收核对的 HEAD SHA**：待回填
-- **独立验收结论**：待回填
-- **四段报告**：待回填
-- **关联 Issue-Log 处理结果**：待回填
+- **验收日期 / 验收方角色**：2026-12-28 21:41–21:55 (Asia/Shanghai) / 独立只读 `phase-acceptor`（子智能体）
+- **验收核对的 HEAD SHA**：`c165c021e11fcf9a8999a8cfbb0e168540530e98`
+- **独立验收结论**：**有条件通过**（Task 1 / Task 2 主路径与 AC-1～AC-5 全部有独立复跑证据通过，未触碰红线文件，工作区复跑前后干净；剩余 C1–C4 为计划表述/测试覆盖非阻塞项，无需改产品代码）
+- **四段报告**（摘要）：
+  1. **基线**：仓库 `D:\AI_Projects\magpie`，分支 `custom-dev`；实际验收 HEAD 与调用方期望 SHA 一致；`main` 未动；基线 `3c7e8075a` 为 HEAD 的第 4 个祖先；复跑前后 `git status --porcelain` 均空。
+  2. **对照表**：AC-1 ✅（V6 7/7 pass）；AC-2 ✅（编辑器只读/可写、Esc/遮罩/4s 轮询保草稿；C4 指出标题与部分交互未断言）；AC-3 ✅（V2 `-race` `ok` 12.667s）；AC-4 ✅（GUI 掩码测试单独 PASS、导入弹窗 10/10、源文件只读/服务端重读）；AC-5 ✅（V1–V8 通过，`provider.go`/`app.js`/`index.html`/`go.mod`/`go.sum`/`.gitignore`/movers 零改动，文档与 5 语言 i18n 同步）；commit 拆分与红线扫描无异常，无真实密钥。
+  3. **结论**：**有条件通过**；主路径与 AC 全过、无阻塞问题，C1–C4 为非阻塞计划表述/测试覆盖项。
+  4. **下一步**：`IL-20261228-09`、`IL-20261228-10` 待 C1–C4 清零后关闭；`IL-20261228-12` 保持暂缓；`IL-20261228-04` 保持待处理；最小修复为补 V3 模式、补 `ko`、断言弹窗标题与编辑弹窗交互/轮询、更新验收 HEAD。
+- **非阻塞项清零记录**（提交 `a6ac9d844` 与本节收口提交）：
+  - C1（V3 `-run` 漏 `TestOpenCode2APIWaitsForPickerAndMasksKeys`）：已把 `OpenCode2API` 加入 V3 模式并复跑 `ok 16.747s`。
+  - C2（导入弹窗测试缺 `ko`）：已补 `ko`，`import-opencode2api.test.cjs` 12/12 pass（6 语言 × 2 宽度）。
+  - C3（§0 验收 HEAD 仍写 `6415581d6`）：已更新为实际验收核对 HEAD、清零提交与本收口提交。
+  - C4（编辑弹窗 Esc/遮罩/4s 轮询/标题未断言）：已补 `.sc-exp-title` 与 `.sc-ed-title` 文案断言、编辑弹窗 4.2s 轮询保草稿、遮罩不关与 Esc 关闭；复跑 `sidecar-section.test.cjs` 7/7 pass。
+- **关联 Issue-Log 处理结果**：`IL-20261228-09`、`IL-20261228-10` 已于 2026-12-28 关闭并从 `docs/issue-log/OPEN.md` 移除；`IL-20261228-12` 保持暂缓；`IL-20261228-04` 保持待处理。
