@@ -1,0 +1,484 @@
+package sidecarbridge
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/sidecarhost"
+)
+
+type ManagerView interface {
+	List() []sidecarhost.Snapshot
+	ManifestFor(id string) (sidecarhost.Manifest, bool)
+	BridgeToken(id string) string
+}
+
+type Deps struct {
+	StatePath     string
+	HTTPClient    *http.Client
+	ModelsTimeout time.Duration
+}
+
+// Status is bridge classification for one sidecar (merged into GUI rows).
+type Status struct {
+	Kind        string   `json:"kind"` // "chat" or "service"
+	Models      []string `json:"models,omitempty"`
+	ModelsError string   `json:"modelsError,omitempty"`
+	ProviderID  string   `json:"providerId,omitempty"`
+	ErrorCode   string   `json:"errorCode,omitempty"`
+}
+
+type ownedItem struct {
+	ProviderID string `json:"providerId"`
+	AutoOff    bool   `json:"autoOff"`
+}
+
+type bridgeState struct {
+	Owned map[string]ownedItem `json:"owned,omitempty"`
+}
+
+type Bridge struct {
+	host          ManagerView
+	statePath     string
+	client        *http.Client
+	modelsTimeout time.Duration
+
+	mu     sync.Mutex // serializes Reconcile and guards state/status
+	state  bridgeState
+	status map[string]Status
+	ch     chan struct{} // coalesced wake-up signals for Run
+}
+
+func New(host ManagerView, deps Deps) (*Bridge, error) {
+	if host == nil {
+		return nil, errors.New("sidecarbridge: host is nil")
+	}
+	if strings.TrimSpace(deps.StatePath) == "" {
+		return nil, errors.New("sidecarbridge: StatePath is required")
+	}
+	st, err := loadBridgeState(deps.StatePath)
+	if err != nil {
+		return nil, err
+	}
+	if deps.ModelsTimeout <= 0 {
+		deps.ModelsTimeout = 5 * time.Second
+	}
+	client := deps.HTTPClient
+	if client == nil {
+		client = &http.Client{
+			Transport: &http.Transport{
+				Proxy:       nil, // never route loopback sidecar HTTP through a proxy
+				DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
+			},
+			Timeout: deps.ModelsTimeout,
+		}
+	}
+	return &Bridge{
+		host: host, statePath: deps.StatePath, client: client, modelsTimeout: deps.ModelsTimeout,
+		state: st, status: map[string]Status{}, ch: make(chan struct{}, 1),
+	}, nil
+}
+
+func loadBridgeState(path string) (bridgeState, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return bridgeState{Owned: map[string]ownedItem{}}, nil
+		}
+		return bridgeState{}, err
+	}
+	b = []byte(strings.TrimPrefix(string(b), "\xef\xbb\xbf"))
+	var st bridgeState
+	if err := json.Unmarshal(b, &st); err != nil {
+		return bridgeState{}, fmt.Errorf("sidecarbridge: parse state: %w", err)
+	}
+	if st.Owned == nil {
+		st.Owned = map[string]ownedItem{}
+	}
+	return st, nil
+}
+
+func saveBridgeState(path string, st bridgeState) error {
+	if st.Owned == nil {
+		st.Owned = map[string]ownedItem{}
+	}
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".bridge-state-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	keep := false
+	defer func() {
+		_ = tmp.Close()
+		if !keep {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	keep = true
+	return nil
+}
+
+func (b *Bridge) Status(id string) Status {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st := b.status[id]
+	st.Models = slices.Clone(st.Models)
+	return st
+}
+
+func (b *Bridge) Notify() {
+	select {
+	case b.ch <- struct{}{}:
+	default:
+	}
+}
+
+// Run runs a background reconcile loop on Notify or every 15s until ctx ends.
+func (b *Bridge) Run(ctx context.Context) {
+	_ = b.Reconcile(ctx)
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_ = b.Reconcile(ctx)
+		case <-b.ch:
+			// coalesce pending notifications
+			for {
+				select {
+				case <-b.ch:
+				default:
+					goto drained
+				}
+			}
+		drained:
+			_ = b.Reconcile(ctx)
+		}
+	}
+}
+
+// BridgeProviderID returns the stable magpie provider id ("sp-...") for a
+// sidecar id, always satisfying provider's lowercase slug rule.
+func BridgeProviderID(sidecarID string) string {
+	s := provider.Slug("sp-" + sidecarID)
+	if s == "" || s == "sp" {
+		sum := sha256.Sum256([]byte(sidecarID))
+		s = provider.Slug("sp-" + hex.EncodeToString(sum[:])[:10])
+	}
+	return s
+}
+
+// FilterModels applies C's remote vendor filterAllowed semantics: empty
+// whitelist exposes all; otherwise intersection on bare model IDs (an id
+// prefix "<sidecar>/" is stripped like C's TrimPrefix(m.ID, v.prefix())).
+func FilterModels(m sidecarhost.Manifest, ids []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	allow := map[string]bool{}
+	for _, w := range m.ExposedModels {
+		allow[w] = true
+		allow[strings.TrimPrefix(w, m.ID+"/")] = true
+	}
+	for _, raw := range ids {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		bare := strings.TrimPrefix(raw, m.ID+"/")
+		if m.ExposeAll || len(m.ExposedModels) == 0 || allow[bare] || allow[raw] {
+			if !seen[bare] {
+				seen[bare] = true
+				out = append(out, bare)
+			}
+		}
+	}
+	return out
+}
+
+func (b *Bridge) fetchModels(ctx context.Context, baseURL, token string) ([]string, error) {
+	cctx, cancel := context.WithTimeout(ctx, b.modelsTimeout)
+	defer cancel()
+	u := strings.TrimSuffix(baseURL, "/") + "/v1/models"
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("models HTTP %d", resp.StatusCode)
+	}
+	// Data pointer distinguishes absent/null "data" (unknown) from [] (valid empty list)
+	var body struct {
+		Data *[]struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&body); err != nil {
+		return nil, fmt.Errorf("models decode: %w", err)
+	}
+	if body.Data == nil {
+		return nil, errors.New("models response has no data array")
+	}
+	ids := make([]string, 0, len(*body.Data))
+	for _, m := range *body.Data {
+		ids = append(ids, m.ID)
+	}
+	return ids, nil
+}
+
+func (b *Bridge) Reconcile(ctx context.Context) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	snaps := b.host.List()
+	present := map[string]bool{}
+	for _, s := range snaps {
+		present[s.ID] = true
+	}
+
+	existingByID := map[string]provider.Provider{}
+	for _, p := range provider.All() {
+		existingByID[p.ID] = p
+	}
+
+	workingOwned := make(map[string]ownedItem, len(b.state.Owned))
+	for k, v := range b.state.Owned {
+		workingOwned[k] = v
+	}
+	nextStatus := make(map[string]Status, len(snaps))
+	stateDirty := false
+	providerDirty := false
+	var firstErr error
+
+	saveP := func(p provider.Provider) error {
+		if err := provider.Save(p); err != nil {
+			return err
+		}
+		existingByID[p.ID] = p
+		providerDirty = true
+		return nil
+	}
+
+	// turnOffOwned disables a previously bridge-owned provider when the sidecar stops,
+	// tracking whether the disable was done by bridge (AutoOff) vs already Off by user.
+	turnOffOwned := func(sid string) error {
+		o, ok := workingOwned[sid]
+		if !ok || o.ProviderID == "" {
+			return nil
+		}
+		p, found := existingByID[o.ProviderID]
+		if !found {
+			return nil
+		}
+		if !p.Off {
+			p.Off = true
+			if err := saveP(p); err != nil {
+				return err
+			}
+			o.AutoOff = true
+			workingOwned[sid] = o
+			stateDirty = true
+		}
+		return nil
+	}
+
+	for _, snap := range snaps {
+		mf, hasM := b.host.ManifestFor(snap.ID)
+		if !hasM {
+			mf = sidecarhost.Manifest{ID: snap.ID, Name: snap.Name, Private: map[string]any{}}
+		}
+		prev := b.status[snap.ID]
+		st := Status{Kind: "chat", ProviderID: BridgeProviderID(snap.ID)}
+		if prev.Kind != "" {
+			st.Kind = prev.Kind
+		}
+		tok := b.host.BridgeToken(snap.ID)
+		running := snap.State == sidecarhost.StateRunning && snap.BaseURL != "" && tok != ""
+
+		if !running || snap.ForceKind == "service" {
+			if st.Kind == "" || snap.ForceKind == "service" {
+				st.Kind = "service"
+				if prev.Kind != "" {
+					st.Kind = prev.Kind
+				}
+			}
+			if snap.ForceKind == "service" || sidecarhost.IsLauncher(mf) {
+				st.Kind = "service"
+			}
+			if err := turnOffOwned(snap.ID); err != nil {
+				st.ErrorCode = "provider_save_failed"
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+			nextStatus[snap.ID] = st
+			continue
+		}
+
+		// running and wants chat candidacy unless classified service
+		isService := false
+		if sidecarhost.IsLauncher(mf) && snap.ForceKind != "chat" {
+			isService = true
+		}
+		if isService {
+			st.Kind = "service"
+			if err := turnOffOwned(snap.ID); err != nil {
+				st.ErrorCode = "provider_save_failed"
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+			nextStatus[snap.ID] = st
+			continue
+		}
+
+		ids, err := b.fetchModels(ctx, snap.BaseURL, tok)
+		if err != nil {
+			// failed read = unknown: keep prior kind & leave provider state untouched
+			st.Kind = prev.Kind
+			if st.Kind == "" {
+				st.Kind = "chat"
+			}
+			st.Models = prev.Models
+			st.ModelsError = err.Error()
+			nextStatus[snap.ID] = st
+			continue
+		}
+
+		models := FilterModels(mf, ids)
+		isEchoOnly := len(models) == 1 && models[0] == "echo" && snap.ForceKind != "chat"
+		if len(models) == 0 || isEchoOnly {
+			st.Kind = "service"
+			st.Models = models
+			if err := turnOffOwned(snap.ID); err != nil {
+				st.ErrorCode = "provider_save_failed"
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+			nextStatus[snap.ID] = st
+			continue
+		}
+
+		st.Kind = "chat"
+		st.Models = slices.Clone(models)
+		st.ProviderID = BridgeProviderID(snap.ID)
+		existing, found := existingByID[st.ProviderID]
+		o, ownedByUs := workingOwned[snap.ID]
+		ownedMatch := ownedByUs && o.ProviderID == st.ProviderID
+
+		if found && !ownedMatch {
+			// id exists and was NOT created by bridge: never hijack it
+			st.ErrorCode = "provider_id_conflict"
+			nextStatus[snap.ID] = st
+			continue
+		}
+
+		base := strings.TrimSuffix(snap.BaseURL, "/") + "/v1"
+		panelURL := snap.PanelURL
+		if panelURL == "" {
+			panelURL = mf.PanelBaseURL(snap.BaseURL)
+		}
+		if !found {
+			p := provider.Provider{
+				ID: st.ProviderID, Name: snap.Name + " (Sidecar)", Chat: base, Key: tok,
+				BaseAPI: "chat", Models: slices.Clone(models), Off: false, Website: panelURL,
+			}
+			if err := saveP(p); err != nil {
+				st.ErrorCode = "provider_save_failed"
+				if firstErr == nil {
+					firstErr = err
+				}
+				nextStatus[snap.ID] = st
+				continue
+			}
+			workingOwned[snap.ID] = ownedItem{ProviderID: st.ProviderID, AutoOff: false}
+			stateDirty = true
+		} else {
+			p := existing
+			p.Chat = base
+			p.Key = tok
+			p.Website = panelURL
+			// user models/Proxy/Routing/Fallback/Off preserved; only restore bridge's own AutoOff
+			if o.AutoOff {
+				p.Off = false
+				o.AutoOff = false
+				workingOwned[snap.ID] = o
+				stateDirty = true
+			}
+			if err := saveP(p); err != nil {
+				st.ErrorCode = "provider_save_failed"
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+		nextStatus[snap.ID] = st
+	}
+
+	// owned sidecars that disappeared (dir cleared / switched) also turn off
+	for sid := range workingOwned {
+		if !present[sid] {
+			if err := turnOffOwned(sid); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+	}
+
+	if providerDirty {
+		provider.Changed()
+	}
+	if stateDirty {
+		if err := saveBridgeState(b.statePath, bridgeState{Owned: workingOwned}); err != nil {
+			return err
+		}
+	}
+	b.state = bridgeState{Owned: workingOwned}
+	b.status = nextStatus
+	return firstErr
+}
