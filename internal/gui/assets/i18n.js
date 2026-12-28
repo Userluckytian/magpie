@@ -6,6 +6,7 @@ const I18N = {
   zh: {
     "Open sidecar panel": "打开 Sidecar 面板",
     "Sidecar plugins": "Sidecar 插件",
+    "View provider": "查看供应商",
     "Folder of provider-serve plugins (empty to turn off)": "provider-serve 插件目录（留空则关闭托管）",
     "Start": "启动",
     "Running": "运行中",
@@ -7421,6 +7422,7 @@ const I18N = {
   "zh-TW": {
     "Open sidecar panel": "開啟 Sidecar 面板",
     "Sidecar plugins": "Sidecar 外掛",
+    "View provider": "檢視供應商",
     "Folder of provider-serve plugins (empty to turn off)": "provider-serve 外掛目錄（留空則關閉託管）",
     "Start": "啟動",
     "Running": "執行中",
@@ -14820,6 +14822,7 @@ const I18N = {
   ja: {
     "Open sidecar panel": "Sidecar パネルを開く",
     "Sidecar plugins": "Sidecar プラグイン",
+    "View provider": "プロバイダーを表示",
     "Folder of provider-serve plugins (empty to turn off)": "provider-serve プラグインのフォルダー（空なら無効）",
     "Start": "開始",
     "Running": "実行中",
@@ -22221,6 +22224,7 @@ const I18N = {
   de: {
     "Open sidecar panel": "Sidecar-Panel öffnen",
     "Sidecar plugins": "Sidecar-Plugins",
+    "View provider": "Anbieter anzeigen",
     "Folder of provider-serve plugins (empty to turn off)": "Ordner der provider-serve-Plugins (leer zum Deaktivieren)",
     "Start": "Starten",
     "Running": "Läuft",
@@ -29622,6 +29626,7 @@ const I18N = {
   ko: {
     "Open sidecar panel": "Sidecar 패널 열기",
     "Sidecar plugins": "Sidecar 플러그인",
+    "View provider": "Provider 보기",
     "Folder of provider-serve plugins (empty to turn off)": "provider-serve 플러그인 디렉터리 (비우면 비활성화)",
     "Start": "시작",
     "Running": "실행 중",

@@ -11,7 +11,7 @@ const PANEL_URL = "http://127.0.0.1:58123/?gateway=http%3A%2F%2F127.0.0.1%3A1342
 
 function sidecarRows() {
   return [
-    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1"], configEditable: false, exposedCount: 1, exposedModels: ["m1"] },
+    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1"], configEditable: false, exposedCount: 1, exposedModels: ["m1"], providerId: "sp-hermes" },
     { id: "viggle", name: "Viggle Farm", version: "1.0", kind: "service", state: "running", port: 58124, baseUrl: "http://127.0.0.1:58124", panelUrl: "http://127.0.0.1:58124/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },
     { id: "off-p", name: "Off Pool", version: "1.0", kind: "chat", state: "stopped", port: 0, panelAvailable: false, enabledByUser: false, configEditable: true, exposedCount: 0, exposedModels: [] },
     { id: "nc-p", name: "Need Config P", version: "1.0", kind: "chat", state: "need_config", port: 58125, baseUrl: "http://127.0.0.1:58125", panelUrl: "http://127.0.0.1:58125/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },
@@ -23,7 +23,7 @@ const npmPagePlugin = { spec: "magpie-bravo-page", ownName: "Bravo", providers: 
 
 function fixture(lang, webMode, npmList) {
   const rows = sidecarRows();
-  const providers = { providers: [], presets: [], excluded: [], gateway: { running: true, window: true }, plugins: [] };
+  const providers = { providers: [{ id: "sp-hermes", name: "Hermes", host: "127.0.0.1:58123", chat: "http://127.0.0.1:58123/v1", key: { set: true, masked: "••••" }, models: [{ id: "m1", on: true }], agents: [], off: false }], presets: [], excluded: [], gateway: { running: true, window: true }, plugins: [] };
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
   const calls = [];
   const route = async (route) => {
@@ -158,6 +158,49 @@ test("chromium: Sidecar group mounts on Installed plugins page and globe/actions
       }
       assert(f.calls.some((c) => c.path === "/api/sidecar/stop" && c.body.id === "nc-p"), "Stop on need_config posts /api/sidecar/stop with id nc-p");
 
+
+      // Task 3: group fold header, compact Qoder-style cards, readonly config and View provider jump
+      const gf = page.locator("#sidecarInstalledHost .sc-group-fold");
+      assert.equal(await gf.count(), 1, "group fold header exists");
+      assert.equal(await gf.getAttribute("aria-expanded"), "true", "group defaults expanded in Installed");
+      await gf.click();
+      assert.equal(await gf.getAttribute("aria-expanded"), "false");
+      assert.equal(await page.locator("#sidecarInstalledHost .sc-group-body").isVisible(), false, "group body hidden when folded");
+      await page.reload();
+      await page.waitForSelector("#sidecarInstalledHost .sc-group-fold");
+      assert.equal(await page.locator("#sidecarInstalledHost .sc-group-fold").getAttribute("aria-expanded"), "false", "group fold choice survives reload");
+      await page.locator("#sidecarInstalledHost .sc-group-fold").click();
+      await page.waitForSelector("#sidecarInstalledHost .sc-row");
+
+      const hermesCard = page.locator('#sidecarInstalledHost .sc-row[data-id="hermes"]');
+      assert.equal(await hermesCard.count(), 1, "card has data-id");
+      assert((await hermesCard.evaluate((el) => el.getBoundingClientRect().height)) <= 96, "compact card height <= 96px");
+      assert((await hermesCard.innerText()).includes("v1.0"), "version rendered on card");
+
+      // Readonly row Edit opens readonly editor and disables Save
+      const editLabel = await page.evaluate(() => t("Edit"));
+      await hermesCard.locator("button", { hasText: editLabel }).click();
+      assert.equal(await page.locator("#sidecarInstalledHost .sc-editor").isVisible(), true, "editor visible");
+      assert.equal(await page.locator("#sidecarInstalledHost .sc-json").evaluate((el) => el.readOnly), true, "readonly provider.json editor is readOnly");
+      assert.equal(await page.locator("#sidecarInstalledHost .sc-ed-save").isDisabled(), true, "readonly provider.json Save disabled");
+      await page.locator("#sidecarInstalledHost .sc-ed-close").click();
+
+      // Writable row Edit allows editing
+      const offCard = page.locator('#sidecarInstalledHost .sc-row[data-id="off-p"]');
+      await offCard.locator("button", { hasText: editLabel }).click();
+      assert.equal(await page.locator("#sidecarInstalledHost .sc-json").evaluate((el) => el.readOnly), false, "writable config editable");
+      assert.equal(await page.locator("#sidecarInstalledHost .sc-ed-save").isDisabled(), false, "writable Save enabled");
+      await page.locator("#sidecarInstalledHost .sc-ed-close").click();
+
+      // View provider jumps to Providers page and highlights sp-hermes row
+      await page.locator('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-goto-provider').click();
+      await page.waitForSelector("#view-providers:not([hidden])");
+      await page.waitForSelector('.row.provider[data-id="sp-hermes"].sc-flash', { timeout: 5000 });
+      assert.equal(await page.locator("#view-providers .sc-row").count(), 0, "no sidecar cards on Providers page");
+
+      // Back to Installed plugins page to leave fixture state clean for remainder assertions
+      await page.evaluate(() => window.show("plugins"));
+      await page.waitForSelector("#sidecarInstalledHost .sc-row");
       // Providers view has no sidecar card group mounted
       await page.evaluate(() => window.show("providers"));
       await page.waitForSelector("#view-providers:not([hidden])");

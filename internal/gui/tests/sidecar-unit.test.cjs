@@ -27,11 +27,15 @@ test("sidecar state keys and globe panel availability", async () => {
   assert.equal(typeof m.mountSidecarGroup, "function");
 });
 
-test("sidecar collapsed preference defaults to collapsed unless explicitly expanded", async () => {
+test("sidecar group fold defaults to expanded and exposure pair is consistent", async () => {
   const m = await import("../assets/sidecar.js");
-  assert.equal(m.collapsedFromStored(null), true, "first visit defaults to collapsed");
-  assert.equal(m.collapsedFromStored(undefined), true, "no storage entry defaults to collapsed");
-  assert.equal(m.collapsedFromStored("1"), true, "stored collapsed stays collapsed");
-  assert.equal(m.collapsedFromStored("0"), false, "explicitly expanded stays expanded");
-  assert.equal(m.collapsedFromStored("unexpected"), true, "unknown stored value safely defaults to collapsed");
+  assert.equal(m.groupCollapsedFromStored(null), false, "first visit opens compact group");
+  assert.equal(m.groupCollapsedFromStored(undefined), false);
+  assert.equal(m.groupCollapsedFromStored("1"), true, "explicit fold persisted");
+  assert.equal(m.groupCollapsedFromStored("0"), false, "explicit open persisted");
+
+  assert.deepEqual(m.exposurePair({ exposedCount: 2, models: ["a", "b", "c"] }), { exposed: 2, total: 3 });
+  assert.deepEqual(m.exposurePair({ models: ["a"] }), { exposed: 1, total: 1 }, "falls back to total when count absent");
+  assert.deepEqual(m.exposurePair({}), { exposed: 0, total: 0 });
+  assert.deepEqual(m.exposurePair(null), { exposed: 0, total: 0 });
 });

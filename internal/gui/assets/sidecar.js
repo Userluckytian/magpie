@@ -1,7 +1,7 @@
 // Sidecar plugins (magpie's third plugin kind): managed --provider-serve
-// processes with their own Web panels. Loaded lazily from renderProviders
-// via import("./sidecar.js") so it stays out of the core script budget.
-// UI strings all use t(); runtime tokens never reach this page.
+// processes with their own Web panels. Loaded lazily from plugininstalled.js
+// into the singleton #sidecarInstalledHost on Plugins > Installed. UI strings
+// all use t(); runtime tokens never reach this page.
 
 export function stateKeyOf(state) {
   switch (state) {
@@ -22,34 +22,19 @@ export function isActiveState(state) {
   return state === "running" || state === "starting" || state === "need_config";
 }
 
-const COLLAPSE_KEY = "magpie.sidecarCollapsed";
-
-export function collapsedFromStored(raw) {
-  return raw !== "0";
+export function groupCollapsedFromStored(raw) {
+  return raw === "1";
 }
 
-function loadCollapsed() {
-  try { return collapsedFromStored(window.localStorage.getItem(COLLAPSE_KEY)); } catch { return true; }
+export function exposurePair(row) {
+  const total = row && Array.isArray(row.models) ? row.models.length : 0;
+  const exposed = row && typeof row.exposedCount === "number" ? row.exposedCount : total;
+  return { exposed, total };
 }
 
-function saveCollapsed(collapsed) {
-  try { window.localStorage.setItem(COLLAPSE_KEY, collapsed ? "1" : "0"); } catch {}
-}
+const GROUP_FOLD_KEY = "magpie.sidecarGroupCollapsed";
 
-function applyCollapsed(card, collapsed) {
-  const btn = card.querySelector(".sc-fold");
-  const body = card.querySelector(".sc-body");
-  if (!btn || !body) return;
-  btn.setAttribute("aria-expanded", String(!collapsed));
-  body.hidden = collapsed;
-  body.style.display = collapsed ? "none" : "";
-  card.style.padding = collapsed ? "6px 12px" : "12px";
-  card.style.marginBottom = collapsed ? "8px" : "12px";
-  const arrow = card.querySelector(".sc-arrow");
-  if (arrow) arrow.style.transform = collapsed ? "" : "rotate(90deg)";
-}
-
-const GLOBE_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9s1.2-6.5 3.6-9z"/></svg>';
+const GLOBE_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c3 3 3 15 0 18-3-3-3-15 0-18z"/></svg>';
 
 let lastListJSON = "";
 let editingId = "";
@@ -75,6 +60,7 @@ function errorText(err) {
     case "port_conflict": return t("Port conflict: port is already in use (stop the plugin in its other host first)");
     case "external_running": return t("Already running under another host (stop it there first)");
     case "readonly_dir": return t("provider.json is read-only here (Program Files is never modified)");
+    case "provider_not_owned": return t("provider.json is read-only here (Program Files is never modified)");
     case "bad_config": return t("Invalid JSON in private config");
     default: return t("Error") + (code ? ": " + code : "");
   }
@@ -91,17 +77,47 @@ function stateText(s) {
   }
 }
 
+function dotColor(s) {
+  switch (s) {
+    case "running": return "#1f9d55";
+    case "need_config": return "#d9930d";
+    case "conflict":
+    case "error": return "#d64545";
+    case "starting": return "#4f7cff";
+    default: return "#8a8f98";
+  }
+}
+
+function loadGroupCollapsed() {
+  try { return groupCollapsedFromStored(window.localStorage.getItem(GROUP_FOLD_KEY)); } catch { return false; }
+}
+
+function saveGroupCollapsed(collapsed) {
+  try { window.localStorage.setItem(GROUP_FOLD_KEY, collapsed ? "1" : "0"); } catch {}
+}
+
+function applyGroupFold(card, collapsed) {
+  const btn = card.querySelector(".sc-group-fold");
+  const body = card.querySelector(".sc-group-body");
+  if (!btn || !body) return;
+  btn.setAttribute("aria-expanded", String(!collapsed));
+  body.hidden = collapsed;
+  body.style.display = collapsed ? "none" : "";
+  const arrow = card.querySelector(".sc-arrow");
+  if (arrow) arrow.style.transform = collapsed ? "" : "rotate(90deg)";
+}
+
 function buildSkeleton(host) {
   host.replaceChildren();
-  host.style.marginTop = "18px";
+  host.style.marginTop = "16px";
+  host.style.marginBottom = "8px";
 
-  const card = make("div", "card sc-card");
-  card.style.padding = "12px";
-  card.style.marginBottom = "12px";
+  const card = make("div", "card sc-card sc-group-card");
+  card.style.padding = "10px 12px";
   card.style.border = "1px solid var(--border, rgba(128,128,128,.25))";
   card.style.borderRadius = "10px";
 
-  const foldBtn = make("button", "fold sc-fold");
+  const foldBtn = make("button", "fold sc-group-fold");
   foldBtn.type = "button";
   foldBtn.style.display = "flex";
   foldBtn.style.width = "100%";
@@ -114,32 +130,33 @@ function buildSkeleton(host) {
   foldBtn.style.border = "0";
   foldBtn.style.cursor = "pointer";
   foldBtn.style.textAlign = "left";
-  foldBtn.setAttribute("aria-controls", "sidecarBody");
+  foldBtn.setAttribute("aria-controls", "sidecarGroupBody");
 
-  const titleSpan = make("span", "sc-title", t("Sidecar plugins"));
-  titleSpan.style.fontWeight = "600";
+  const label = make("span", "label sc-group-label", t("Sidecar plugins"));
+  label.style.fontWeight = "600";
   const meta = make("span", "sub sc-head-meta");
   meta.style.display = "inline-flex";
   meta.style.alignItems = "center";
   meta.style.gap = "8px";
-  const countSpan = make("span", "sc-count", "0");
+  const countSpan = make("span", "note sc-group-count", "0");
   const arrow = make("span", "sc-arrow", "▸");
   arrow.style.display = "inline-block";
   arrow.setAttribute("aria-hidden", "true");
   meta.append(countSpan, arrow);
-  foldBtn.append(titleSpan, meta);
+  foldBtn.append(label, meta);
 
-  const body = make("div", "sc-body");
-  body.id = "sidecarBody";
+  const body = make("div", "sc-body sc-group-body");
+  body.id = "sidecarGroupBody";
 
   const note = make("div", "sub sc-note", t("Sidecar plugins run only when you click Start. Same plugin in opencode2api must be stopped first."));
-  note.style.marginTop = "6px";
+  note.style.marginTop = "8px";
   note.style.marginBottom = "10px";
 
   const dirRow = make("div", "sc-dir-row");
   dirRow.style.display = "flex";
   dirRow.style.gap = "8px";
   dirRow.style.alignItems = "center";
+  dirRow.style.marginBottom = "4px";
   const input = make("input", "sc-dir");
   input.type = "text";
   input.spellcheck = false;
@@ -164,7 +181,25 @@ function buildSkeleton(host) {
       saveDir.disabled = false;
     }
   };
-  dirRow.append(input, saveDir);
+  const rescanBtn = make("button", "text sc-rescan", t("Refresh"));
+  rescanBtn.type = "button";
+  rescanBtn.onclick = async () => {
+    const target = (input.dataset.lastSaved || "").trim();
+    if (!target) { setMsg(card, t("Folder of provider-serve plugins (empty to turn off)"), true); return; }
+    rescanBtn.disabled = true;
+    try {
+      await api("sidecar/dir", { dir: target });
+      input.value = target;
+      input.dataset.dirty = "";
+      setMsg(card, "", false);
+      await refreshSidecars(card, true);
+    } catch (err) {
+      setMsg(card, errorText(err), true);
+    } finally {
+      rescanBtn.disabled = false;
+    }
+  };
+  dirRow.append(input, rescanBtn, saveDir);
 
   const msg = make("div", "sub sc-msg");
   msg.style.marginTop = "6px";
@@ -177,7 +212,9 @@ function buildSkeleton(host) {
   ed.style.borderTop = "1px solid var(--border, rgba(128,128,128,.25))";
   ed.style.paddingTop = "10px";
   const edTitle = make("div", "sub sc-ed-title");
-  edTitle.style.marginBottom = "6px";
+  const edRo = make("div", "sub sc-ed-ro");
+  edRo.style.color = "var(--muted, #777)";
+  edRo.style.margin = "4px 0";
   const ta = make("textarea", "sc-json");
   ta.rows = 10;
   ta.spellcheck = false;
@@ -192,10 +229,16 @@ function buildSkeleton(host) {
   const edClose = make("button", "text sc-ed-close", t("Close"));
   edClose.type = "button";
   edBtns.append(edSave, edClose);
-  ed.append(edTitle, ta, edBtns);
+  ed.append(edTitle, edRo, ta, edBtns);
 
+  foldBtn.onclick = () => {
+    const nextCollapsed = foldBtn.getAttribute("aria-expanded") === "true";
+    applyGroupFold(card, nextCollapsed);
+    saveGroupCollapsed(nextCollapsed);
+  };
   edClose.onclick = () => { editingId = ""; ed.hidden = true; };
   edSave.onclick = async () => {
+    if (edSave.disabled || !editingId) return;
     let parsed;
     try { parsed = JSON.parse(ta.value); } catch { setMsg(card, t("Invalid JSON in private config"), true); return; }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -211,35 +254,93 @@ function buildSkeleton(host) {
       await refreshSidecars(card, true);
     } catch (err) {
       setMsg(card, errorText(err), true);
-    } finally {
       edSave.disabled = false;
     }
-  };
-
-  foldBtn.onclick = () => {
-    const nextCollapsed = foldBtn.getAttribute("aria-expanded") === "true";
-    applyCollapsed(card, nextCollapsed);
-    saveCollapsed(nextCollapsed);
   };
 
   body.append(note, dirRow, msg, list, ed);
   card.append(foldBtn, body);
   host.append(card);
-  applyCollapsed(card, loadCollapsed());
-  host.hidden = false;
+  applyGroupFold(card, loadGroupCollapsed());
 }
 
 function paintSkeletonLabels(host) {
   const q = (s) => host.querySelector(s);
-  if (q(".sc-title")) q(".sc-title").textContent = t("Sidecar plugins");
+  if (q(".sc-group-label")) q(".sc-group-label").textContent = t("Sidecar plugins");
   if (q(".sc-note")) q(".sc-note").textContent = t("Sidecar plugins run only when you click Start. Same plugin in opencode2api must be stopped first.");
   const dir = q(".sc-dir");
   if (dir) dir.placeholder = t("Folder of provider-serve plugins (empty to turn off)");
   if (q(".sc-dir-save")) q(".sc-dir-save").textContent = t("Save");
+  if (q(".sc-rescan")) q(".sc-rescan").textContent = t("Refresh");
   if (q(".sc-ed-save")) q(".sc-ed-save").textContent = t("Save");
   if (q(".sc-ed-close")) q(".sc-ed-close").textContent = t("Close");
 }
 
+async function openPrivateEditor(card, p) {
+  try {
+    const d = await api("sidecar/config?id=" + encodeURIComponent(p.id));
+    const ed = card.querySelector(".sc-editor");
+    const ta = card.querySelector(".sc-json");
+    const ro = p.configEditable === false;
+    editingId = p.id;
+    ta.value = JSON.stringify(d.private || {}, null, 2);
+    ta.readOnly = ro;
+    card.querySelector(".sc-ed-save").disabled = ro;
+    card.querySelector(".sc-ed-title").textContent = (p.name || p.id) + " · provider_private_configs";
+    const roNote = card.querySelector(".sc-ed-ro");
+    roNote.textContent = ro ? t("provider.json is read-only here (Program Files is never modified)") : "";
+    roNote.hidden = !ro;
+    ed.hidden = false;
+    setMsg(card, "", false);
+  } catch (err) {
+    setMsg(card, errorText(err), true);
+  }
+}
+
+function flashStyle(row) {
+  row.classList.add("sc-flash");
+  row.style.outline = "2px solid var(--accent, #4f6ef7)";
+  row.style.outlineOffset = "2px";
+}
+
+function clearFlash(row) {
+  row.classList.remove("sc-flash");
+  row.style.outline = "";
+  row.style.outlineOffset = "";
+}
+
+// Providers redraws several passes on first entry (each replaceChildren'ing
+// rows), so keep applying the highlight to the live row across a short watch
+// window and then let the final live node clear its own class.
+function gotoSidecarProvider(p) {
+  const pid = p.providerId;
+  const findRow = () => {
+    try { return document.querySelector('#providers .row.provider[data-id="' + CSS.escape(pid) + '"]'); } catch { return null; }
+  };
+  const nav = typeof window.show === "function" ? Promise.resolve(window.show("providers")).catch(() => {}) : Promise.resolve();
+  return nav.then(() => new Promise((resolve) => {
+    let lastNode = null;
+    const paint = () => {
+      const r = findRow();
+      if (r) {
+        if (!r.classList.contains("sc-flash")) flashStyle(r);
+        lastNode = r;
+      }
+      return !!r;
+    };
+    paint();
+    const target = document.getElementById("providers") || document.body;
+    const obs = new MutationObserver(() => paint());
+    obs.observe(target, { childList: true, subtree: true });
+    setTimeout(() => {
+      obs.disconnect();
+      paint();
+      const keep = lastNode;
+      setTimeout(() => { if (keep) clearFlash(keep); }, 5000);
+      resolve(!!lastNode);
+    }, 3000);
+  }));
+}
 function drawRows(card, plugins, force) {
   const key = JSON.stringify(plugins);
   if (!force && key === lastListJSON) return;
@@ -250,26 +351,54 @@ function drawRows(card, plugins, force) {
 
   for (const p of plugins) {
     const row = make("div", "sc-row");
+    row.dataset.id = p.id;
     row.style.display = "flex";
     row.style.alignItems = "center";
     row.style.justifyContent = "space-between";
     row.style.gap = "10px";
-    row.style.padding = "8px 0";
-    row.style.borderTop = "1px solid var(--border, rgba(128,128,128,.14))";
+    row.style.padding = "8px 10px";
+    row.style.marginBottom = "6px";
+    row.style.border = "1px solid var(--border, rgba(128,128,128,.22))";
+    row.style.borderRadius = "10px";
+
+    const icon = make("span", "sc-ic", ((p.name || p.id || "?").trim().charAt(0) || "?").toUpperCase());
+    icon.style.flexShrink = "0";
+    icon.style.width = "30px";
+    icon.style.height = "30px";
+    icon.style.borderRadius = "8px";
+    icon.style.display = "inline-flex";
+    icon.style.alignItems = "center";
+    icon.style.justifyContent = "center";
+    icon.style.fontWeight = "600";
+    icon.style.background = "var(--soft-bg, rgba(128,128,128,.14))";
+    icon.style.color = "var(--muted, #555)";
 
     const who = make("div", "who");
     who.style.flex = "1";
     who.style.minWidth = "0";
     const name = make("div", "name", p.name || p.id);
+    if (p.version) name.append(" ", make("span", "sub sc-ver", "v" + p.version));
     name.append(" ", make("span", "badge", p.kind === "service" ? t("Service") : t("Chat")));
+
+    const subWrap = make("div", "sub sc-sub");
+    subWrap.style.display = "flex";
+    subWrap.style.alignItems = "center";
+    subWrap.style.gap = "6px";
+    const dot = make("span", "sc-dot");
+    dot.style.width = "7px";
+    dot.style.height = "7px";
+    dot.style.borderRadius = "50%";
+    dot.style.flexShrink = "0";
+    dot.style.background = dotColor(p.state);
+    const pair = exposurePair(p);
     let sub = stateText(p.state);
-    if (p.state === "running" && Array.isArray(p.models)) sub += " · " + t("{n} models", { n: p.models.length });
-    if (p.errorCode === "port_conflict") sub = t("Conflict") + ": " + t("Port conflict: port is already in use (stop the plugin in its other host first)");
-    else if (p.errorCode === "external_running") sub = t("Already running under another host (stop it there first)");
+    if (p.state === "running" && p.kind === "chat") sub += " · " + pair.exposed + "/" + pair.total;
     else if (p.modelsError) sub += " · " + t("Error") + ": " + p.modelsError;
-    const subEl = make("div", "sub", sub);
-    if (p.detail) subEl.title = p.detail;
-    who.append(name, subEl);
+    const subText = make("span", "sc-sub-text", sub);
+    subWrap.append(dot, subText);
+    if (p.detail) subWrap.title = p.detail;
+    else if (p.state === "running" && p.kind === "chat") subWrap.title = pair.exposed + " / " + pair.total;
+    who.append(name, subWrap);
 
     const acts = make("div", "sc-acts");
     acts.style.display = "flex";
@@ -278,7 +407,7 @@ function drawRows(card, plugins, force) {
     acts.style.flexShrink = "0";
 
     if (!isActiveState(p.state)) {
-      const bStart = make("button", "text", t("Start"));
+      const bStart = make("button", "text sc-start", t("Start"));
       bStart.type = "button";
       bStart.onclick = async (ev) => {
         ev.stopPropagation();
@@ -295,7 +424,7 @@ function drawRows(card, plugins, force) {
       };
       acts.append(bStart);
     } else {
-      const bStop = make("button", "text", t("Stop"));
+      const bStop = make("button", "text sc-stop", t("Stop"));
       bStop.type = "button";
       bStop.onclick = async (ev) => {
         ev.stopPropagation();
@@ -312,27 +441,28 @@ function drawRows(card, plugins, force) {
       acts.append(bStop);
     }
 
-    const bCfg = make("button", "text", t("Edit"));
+    if (p.kind === "chat" && p.providerId) {
+      const bGo = make("button", "text sc-goto-provider", t("View provider") + " →");
+      bGo.type = "button";
+      bGo.onclick = async (ev) => {
+        ev.stopPropagation();
+        bGo.disabled = true;
+        try { await gotoSidecarProvider(p); } finally { bGo.disabled = false; }
+      };
+      acts.append(bGo);
+    }
+
+    const bCfg = make("button", "text sc-edit", t("Edit"));
     bCfg.type = "button";
     bCfg.onclick = async (ev) => {
       ev.stopPropagation();
-      try {
-        const d = await api("sidecar/config?id=" + encodeURIComponent(p.id));
-        const ed = card.querySelector(".sc-editor");
-        const ta = card.querySelector(".sc-json");
-        editingId = p.id;
-        ta.value = JSON.stringify(d.private || {}, null, 2);
-        card.querySelector(".sc-ed-title").textContent = (p.name || p.id) + " · provider_private_configs";
-        ed.hidden = false;
-      } catch (err) {
-        setMsg(card, errorText(err), true);
-      }
+      await openPrivateEditor(card, p);
     };
     acts.append(bCfg);
 
     const bGlobe = make("button", "sc-globe");
     bGlobe.type = "button";
-    bGlobe.innerHTML = GLOBE_SVG;
+    bGlobe.innerHTML = GLOBE_ICON;
     bGlobe.style.width = "28px";
     bGlobe.style.height = "28px";
     bGlobe.style.padding = "0";
@@ -363,18 +493,22 @@ function drawRows(card, plugins, force) {
     };
     acts.append(bGlobe);
 
-    row.append(who, acts);
+    row.append(icon, who, acts);
     list.append(row);
   }
 }
 
 async function refreshSidecars(card, force) {
+  if (!card) return;
   const data = await api("sidecars");
   const plugins = Array.isArray(data.plugins) ? data.plugins : [];
   const dir = data.pluginsDir || "";
   const input = card.querySelector(".sc-dir");
-  if (input && (!input.dataset.dirty || force) && document.activeElement !== input) input.value = dir;
-  const count = card.querySelector(".sc-count");
+  if (input) {
+    input.dataset.lastSaved = dir;
+    if ((!input.dataset.dirty || force) && document.activeElement !== input) input.value = dir;
+  }
+  const count = card.querySelector(".sc-group-count");
   if (count) count.textContent = String(plugins.length);
   drawRows(card, plugins, force);
 }
@@ -383,10 +517,10 @@ export function mountSidecarGroup(host) {
   if (!host) return;
   if (host.dataset.scMounted !== "1") {
     host.dataset.scMounted = "1";
+    lastListJSON = "";
+    editingId = "";
     buildSkeleton(host);
     paintSkeletonLabels(host);
-    applyCollapsed(host.querySelector(".sc-card"), false);
-    lastListJSON = "";
   }
 
   if (!pollerStarted) {
