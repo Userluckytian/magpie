@@ -128,3 +128,48 @@ func TestManagerConcurrentRescanAndStartRace(t *testing.T) {
 		_, _ = m.Stop(stopCtx, id)
 	}
 }
+
+func TestManagerSameDirSetDirKeepsRunningProcess(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "providers")
+	dir := makeFakePlugin(t, root, "same", nil, nil)
+	m := newTestManager(t, testDeps(t, base))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := m.SetDir(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start(ctx, "same"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 4*time.Second, "running", func() bool { g, _ := m.Get("same"); return g.State == StateRunning })
+	before, _ := m.Get("same")
+
+	// saving the exact same directory must NOT stop the running process
+	if err := m.SetDir(ctx, root); err != nil {
+		t.Fatalf("second SetDir: %v", err)
+	}
+	after, _ := m.Get("same")
+	if after.State != StateRunning || after.PID != before.PID || !after.EnabledByUser {
+		t.Fatalf("C3: same-dir SetDir stopped or disabled running plugin: before=%+v after=%+v", before, after)
+	}
+	if spawnCount(dir) != 1 {
+		t.Fatalf("C3: same-dir SetDir caused respawn, spawns=%d", spawnCount(dir))
+	}
+	cfg, err := LoadConfig(m.cfgPath)
+	if err != nil || !cfg.Plugins["same"].EnabledByUser {
+		t.Fatalf("C3: persisted enabledByUser must stay true: cfg=%+v err=%v", cfg.Plugins["same"], err)
+	}
+
+	// changing directory for real MUST stop the old instance cleanly
+	otherRoot := filepath.Join(base, "other-providers")
+	makeFakePlugin(t, otherRoot, "other", nil, nil)
+	if err := m.SetDir(ctx, otherRoot); err != nil {
+		t.Fatal(err)
+	}
+	g2, _ := m.Get("same")
+	if g2.ID != "" || after.Port <= 0 {
+		t.Fatalf("unexpected state after dir switch: %+v", g2)
+	}
+	waitUntil(t, 3*time.Second, "old instance port closed after real dir change", func() bool { return !portReachable(before.Port) })
+}

@@ -249,23 +249,27 @@ func (m *Manager) SetDir(ctx context.Context, dir string) error {
 
 	m.mu.Lock()
 	changed := m.dir != clean
-	m.dir = clean
 	m.mu.Unlock()
 
-	// stop instances from the old directory (never spawns anything here)
-	m.stopAllRunning(ctx)
-	if changed {
-		loaded := scanDirManifests(clean)
-		m.mu.Lock()
-		m.items = map[string]*instance{}
-		for id, mf := range loaded {
-			st := m.settings[id]
-			m.items[id] = &instance{id: id, m: mf, state: StateStopped, enabledByUser: st.EnabledByUser, forceKind: st.ForceKind}
-		}
-		m.mu.Unlock()
-	} else {
+	if !changed {
+		// saving the same directory refreshes manifests only; never stops running sidecars
 		m.Rescan()
+		m.notify()
+		return nil
 	}
+
+	// real directory change: stop old instances before swapping m.dir so a
+	// concurrent Rescan never pairs the new directory with old instances
+	m.stopAllRunning(ctx)
+	loaded := scanDirManifests(clean)
+	m.mu.Lock()
+	m.dir = clean
+	m.items = map[string]*instance{}
+	for id, mf := range loaded {
+		st := m.settings[id]
+		m.items[id] = &instance{id: id, m: mf, state: StateStopped, enabledByUser: st.EnabledByUser, forceKind: st.ForceKind}
+	}
+	m.mu.Unlock()
 	m.notify()
 	return nil
 }
