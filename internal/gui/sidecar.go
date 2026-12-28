@@ -1,0 +1,415 @@
+package gui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/yetone/magpie/internal/appdir"
+	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/sidecarbridge"
+	"github.com/yetone/magpie/internal/sidecarhost"
+)
+
+var errPanelUnavailable = errors.New("panel_unavailable")
+
+type sidecarManager interface {
+	PluginsDir() string
+	SetDir(ctx context.Context, dir string) error
+	Start(ctx context.Context, id string) (sidecarhost.Snapshot, error)
+	Stop(ctx context.Context, id string) (sidecarhost.Snapshot, error)
+	Close(ctx context.Context) error
+	List() []sidecarhost.Snapshot
+	Get(id string) (sidecarhost.Snapshot, bool)
+	ManifestFor(id string) (sidecarhost.Manifest, bool)
+	SavePrivateConfig(id string, private map[string]any) error
+}
+
+type sidecarBridge interface {
+	Reconcile(ctx context.Context) error
+	Status(id string) sidecarbridge.Status
+	Notify()
+	Run(ctx context.Context)
+}
+
+type sidecarController struct {
+	mgr     sidecarManager
+	bridge  sidecarBridge
+	initErr error
+
+	cancelRun context.CancelFunc
+	closeOnce sync.Once
+}
+
+func newSidecarController(mgr sidecarManager, br sidecarBridge) *sidecarController {
+	return &sidecarController{mgr: mgr, bridge: br}
+}
+
+func newProductionSidecarController() (*sidecarController, error) {
+	cfgDir := appdir.Config()
+	var brPtr atomic.Pointer[sidecarbridge.Bridge]
+	mgr, err := sidecarhost.NewManager(sidecarhost.Deps{
+		ConfigPath:   filepath.Join(cfgDir, "sidecar.json"),
+		ScanInterval: 3 * time.Second,
+		OnChange: func() {
+			if b := brPtr.Load(); b != nil {
+				b.Notify()
+			}
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	br, err := sidecarbridge.New(mgr, sidecarbridge.Deps{StatePath: filepath.Join(cfgDir, "sidecar-bridge.json")})
+	if err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = mgr.Close(ctx)
+		cancel()
+		return nil, err
+	}
+	brPtr.Store(br)
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &sidecarController{mgr: mgr, bridge: br, cancelRun: cancel}
+	go br.Run(ctx)
+	return c, nil
+}
+
+var sidecarGlobalState struct {
+	mu   sync.Mutex
+	once sync.Once
+	ctrl *sidecarController
+}
+
+func globalSidecarController() *sidecarController {
+	sidecarGlobalState.once.Do(func() {
+		ctrl, err := newProductionSidecarController()
+		if err != nil {
+			ctrl = &sidecarController{initErr: err}
+		}
+		sidecarGlobalState.mu.Lock()
+		sidecarGlobalState.ctrl = ctrl
+		sidecarGlobalState.mu.Unlock()
+	})
+	sidecarGlobalState.mu.Lock()
+	defer sidecarGlobalState.mu.Unlock()
+	return sidecarGlobalState.ctrl
+}
+
+// shutdownSidecars stops owned sidecar process trees without ever creating
+// the singleton if it was never used. Bounded so app exit never hangs.
+func shutdownSidecars() {
+	sidecarGlobalState.mu.Lock()
+	ctrl := sidecarGlobalState.ctrl
+	sidecarGlobalState.mu.Unlock()
+	if ctrl == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	ctrl.close(ctx)
+}
+
+func (c *sidecarController) close(ctx context.Context) {
+	c.closeOnce.Do(func() {
+		if c.cancelRun != nil {
+			c.cancelRun()
+		}
+		if c.mgr != nil {
+			_ = c.mgr.Close(ctx)
+		}
+	})
+}
+
+func sidecarRoutes(mux *http.ServeMux) {
+	globalSidecarController().routes(mux)
+}
+
+func (c *sidecarController) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/sidecars", c.handleList)
+	mux.HandleFunc("POST /api/sidecar/dir", c.handleDir)
+	mux.HandleFunc("POST /api/sidecar/start", c.handleStart)
+	mux.HandleFunc("POST /api/sidecar/stop", c.handleStop)
+	mux.HandleFunc("GET /api/sidecar/config", c.handleConfigRead)
+	mux.HandleFunc("POST /api/sidecar/config", c.handleConfigSave)
+	mux.HandleFunc("POST /api/sidecar/open-panel", c.handleOpenPanel)
+}
+
+type sidecarRow struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	Kind           string   `json:"kind"`
+	State          string   `json:"state"`
+	Port           int      `json:"port"`
+	BaseURL        string   `json:"baseUrl,omitempty"`
+	PanelURL       string   `json:"panelUrl,omitempty"`
+	PanelAvailable bool     `json:"panelAvailable"`
+	ErrorCode      string   `json:"errorCode,omitempty"`
+	Detail         string   `json:"detail,omitempty"`
+	EnabledByUser  bool     `json:"enabledByUser"`
+	Models         []string `json:"models,omitempty"`
+	ModelsError    string   `json:"modelsError,omitempty"`
+	ProviderID     string   `json:"providerId,omitempty"`
+}
+
+func (c *sidecarController) failedInit(w http.ResponseWriter) bool {
+	if c.initErr != nil {
+		writeSidecarError(w, http.StatusInternalServerError, "init_failed", c.initErr.Error())
+		return true
+	}
+	return false
+}
+
+func (c *sidecarController) handleList(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	snaps := c.mgr.List()
+	rows := make([]sidecarRow, 0, len(snaps))
+	for _, s := range snaps {
+		st := c.bridge.Status(s.ID)
+		kind := st.Kind
+		if kind == "" {
+			kind = "chat"
+		}
+		rows = append(rows, sidecarRow{
+			ID: s.ID, Name: s.Name, Version: s.Version, Kind: kind, State: s.State,
+			Port: s.Port, BaseURL: s.BaseURL, PanelURL: s.PanelURL,
+			PanelAvailable: s.State == sidecarhost.StateRunning && s.PanelURL != "",
+			ErrorCode:      s.ErrorCode, Detail: s.Detail, EnabledByUser: s.EnabledByUser,
+			Models: st.Models, ModelsError: st.ModelsError, ProviderID: st.ProviderID,
+		})
+	}
+	writeJSON(w, map[string]any{"pluginsDir": c.mgr.PluginsDir(), "plugins": rows})
+}
+
+func (c *sidecarController) handleDir(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	var in struct {
+		Dir string `json:"dir"`
+	}
+	if !decodeSidecarBody(w, r, &in) {
+		return
+	}
+	if err := c.mgr.SetDir(r.Context(), in.Dir); err != nil {
+		writeSidecarError(w, http.StatusBadRequest, "invalid_dir", err.Error())
+		return
+	}
+	// reconcile right away so providers from a previous directory turn off
+	if err := c.bridge.Reconcile(r.Context()); err != nil {
+		writeSidecarError(w, http.StatusInternalServerError, "reconcile_failed", err.Error())
+		return
+	}
+	c.bridge.Notify()
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (c *sidecarController) handleStart(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !decodeSidecarBody(w, r, &in) || in.ID == "" {
+		writeSidecarError(w, http.StatusBadRequest, "bad_request", "")
+		return
+	}
+	s, err := c.mgr.Start(r.Context(), in.ID)
+	if err != nil {
+		switch {
+		case errors.Is(err, sidecarhost.ErrPortConflict):
+			writeSidecarError(w, http.StatusConflict, "port_conflict", firstNonEmpty(s.Detail, err.Error()))
+		case errors.Is(err, sidecarhost.ErrExternalRun):
+			writeSidecarError(w, http.StatusConflict, "external_running", firstNonEmpty(s.Detail, err.Error()))
+		default:
+			writeSidecarError(w, http.StatusBadRequest, "start_failed", err.Error())
+		}
+		return
+	}
+	c.bridge.Notify()
+	writeJSON(w, s)
+}
+
+func (c *sidecarController) handleStop(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !decodeSidecarBody(w, r, &in) || in.ID == "" {
+		writeSidecarError(w, http.StatusBadRequest, "bad_request", "")
+		return
+	}
+	s, err := c.mgr.Stop(r.Context(), in.ID)
+	if err != nil {
+		writeSidecarError(w, http.StatusBadRequest, "stop_failed", err.Error())
+		return
+	}
+	c.bridge.Notify()
+	writeJSON(w, s)
+}
+
+func (c *sidecarController) handleConfigRead(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	id := r.URL.Query().Get("id")
+	mf, ok := c.mgr.ManifestFor(id)
+	if !ok {
+		writeSidecarError(w, http.StatusNotFound, "unknown_plugin", "")
+		return
+	}
+	writeJSON(w, map[string]any{"id": id, "private": mf.Private})
+}
+
+func (c *sidecarController) handleConfigSave(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	var in struct {
+		ID      string         `json:"id"`
+		Private map[string]any `json:"private"`
+	}
+	if !decodeSidecarBody(w, r, &in) || in.ID == "" {
+		writeSidecarError(w, http.StatusBadRequest, "bad_config", "")
+		return
+	}
+	if _, ok := c.mgr.ManifestFor(in.ID); !ok {
+		writeSidecarError(w, http.StatusNotFound, "unknown_plugin", "")
+		return
+	}
+	if err := c.mgr.SavePrivateConfig(in.ID, in.Private); err != nil {
+		if errors.Is(err, sidecarhost.ErrReadOnlyDir) {
+			writeSidecarError(w, http.StatusForbidden, "readonly_dir", "")
+			return
+		}
+		writeSidecarError(w, http.StatusBadRequest, "save_failed", err.Error())
+		return
+	}
+	c.bridge.Notify()
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (c *sidecarController) handleOpenPanel(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	var in struct {
+		ID  string  `json:"id"`
+		URL *string `json:"url"`
+	}
+	if !decodeSidecarBody(w, r, &in) || in.ID == "" {
+		writeSidecarError(w, http.StatusBadRequest, "bad_request", "")
+		return
+	}
+	if in.URL != nil {
+		writeSidecarError(w, http.StatusBadRequest, "url_not_allowed", "")
+		return
+	}
+	u, err := buildSidecarPanelURL(c.mgr, c.bridge, in.ID)
+	if err != nil {
+		if errors.Is(err, errPanelUnavailable) {
+			writeSidecarError(w, http.StatusConflict, "panel_unavailable", "")
+			return
+		}
+		writeSidecarError(w, http.StatusBadRequest, "panel_invalid", "")
+		return
+	}
+	writeJSON(w, map[string]string{"url": u})
+}
+
+func buildSidecarPanelURL(mgr sidecarManager, br sidecarBridge, id string) (string, error) {
+	s, ok := mgr.Get(id)
+	if !ok || s.State != sidecarhost.StateRunning {
+		return "", errPanelUnavailable
+	}
+	mf, ok := mgr.ManifestFor(id)
+	if !ok {
+		return "", errPanelUnavailable
+	}
+	base := mf.PanelBaseURL(s.BaseURL)
+	if base == "" || !sidecarhost.IsSafeLoopbackURL(base) {
+		return "", errPanelUnavailable
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Hostname() == "" {
+		return "", errPanelUnavailable
+	}
+
+	q := url.Values{}
+	q.Set("gateway", gatewayOpenAIBase())
+	q.Set("plugin", id)
+	if st := br.Status(id); len(st.Models) > 0 {
+		full := make([]string, 0, len(st.Models))
+		provID := sidecarbridge.BridgeProviderID(id)
+		for _, m := range st.Models {
+			full = append(full, provID+"/"+m)
+		}
+		q.Set("models", strings.Join(full, ","))
+	}
+	u.RawQuery = q.Encode()
+	final := u.String()
+	if strings.ContainsAny(final, "\"'<> \t\r\n") || !strings.Contains(final, strconv.Itoa(portOfURL(u))) {
+		return "", errPanelUnavailable
+	}
+	return final, nil
+}
+
+func portOfURL(u *url.URL) int {
+	p := u.Port()
+	if p == "" {
+		return 80
+	}
+	n, _ := strconv.Atoi(p)
+	return n
+}
+
+func gatewayOpenAIBase() string {
+	a := strings.TrimSpace(gateway.Addr())
+	if a == "" {
+		return "http://127.0.0.1:3425/v1"
+	}
+	if !strings.Contains(a, "://") {
+		a = "http://" + a
+	}
+	a = strings.TrimSuffix(a, "/")
+	if !strings.HasSuffix(a, "/v1") {
+		a += "/v1"
+	}
+	return a
+}
+
+func decodeSidecarBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err := dec.Decode(v); err != nil {
+		return false
+	}
+	return true
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func writeSidecarError(rw http.ResponseWriter, status int, code, detail string) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.WriteHeader(status)
+	_ = json.NewEncoder(rw).Encode(map[string]any{"error": code, "code": code, "detail": detail})
+}

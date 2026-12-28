@@ -274,6 +274,12 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 	defer b.mu.Unlock()
 
 	snaps := b.host.List()
+	if len(snaps) == 0 && len(b.state.Owned) == 0 {
+		if len(b.status) > 0 {
+			b.status = map[string]Status{}
+		}
+		return nil
+	}
 	present := map[string]bool{}
 	for _, s := range snaps {
 		present[s.ID] = true

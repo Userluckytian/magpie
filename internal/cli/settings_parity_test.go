@@ -327,6 +327,13 @@ var cliForRoute = map[string]string{
 }
 
 var notYet = map[string]string{
+	"GET /api/sidecars":                          W, // sidecar.go: live sidecar process rows managed in the window
+	"POST /api/sidecar/dir":                      P, // sidecar.go: local sidecar directory lifecycle, no standalone CLI command
+	"POST /api/sidecar/start":                    P, // sidecar.go: live sidecar process control
+	"POST /api/sidecar/stop":                     P, // sidecar.go: live sidecar process control
+	"GET /api/sidecar/config":                    P, // sidecar.go: read sidecar private config for window editor
+	"POST /api/sidecar/config":                   P, // sidecar.go: atomic write sidecar private config
+	"POST /api/sidecar/open-panel":               W, // sidecar.go: derive loopback panel URL from live state for the window to open
 	"POST /api/agent-fast":                       "magpie <agent> fast: an agent id is no top-level command",
 	"POST /api/agent-models/{id}":                A,  // agent_models.go
 	"GET /api/agents-off":                        A,  // agents_off.go

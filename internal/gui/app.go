@@ -521,6 +521,7 @@ func Run(version string, showMain bool, link string) error {
 			unhookNoActivate()
 			stopEfficiencyMode()
 			stopServing()
+			shutdownSidecars()
 			proc.EndProbes()
 			if handedOver.Load() {
 				return

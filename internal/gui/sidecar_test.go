@@ -1,0 +1,340 @@
+package gui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yetone/magpie/internal/sidecarbridge"
+	"github.com/yetone/magpie/internal/sidecarhost"
+)
+
+type fakeSidecarMgr struct {
+	mu           sync.Mutex
+	dir          string
+	snaps        map[string]sidecarhost.Snapshot
+	mfs          map[string]sidecarhost.Manifest
+	startErr     error
+	saveErr      error
+	closedCalled bool
+}
+
+func (f *fakeSidecarMgr) PluginsDir() string { f.mu.Lock(); defer f.mu.Unlock(); return f.dir }
+func (f *fakeSidecarMgr) SetDir(ctx context.Context, dir string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dir = dir
+	return nil
+}
+func (f *fakeSidecarMgr) Start(ctx context.Context, id string) (sidecarhost.Snapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.startErr != nil {
+		s := f.snaps[id]
+		return s, f.startErr
+	}
+	s := f.snaps[id]
+	return s, nil
+}
+func (f *fakeSidecarMgr) Stop(ctx context.Context, id string) (sidecarhost.Snapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.snaps[id]
+	s.State = sidecarhost.StateStopped
+	return s, nil
+}
+func (f *fakeSidecarMgr) Close(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closedCalled = true
+	return nil
+}
+func (f *fakeSidecarMgr) List() []sidecarhost.Snapshot {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []sidecarhost.Snapshot{}
+	for _, s := range f.snaps {
+		out = append(out, s)
+	}
+	return out
+}
+func (f *fakeSidecarMgr) Get(id string) (sidecarhost.Snapshot, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.snaps[id]
+	return s, ok
+}
+func (f *fakeSidecarMgr) ManifestFor(id string) (sidecarhost.Manifest, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.mfs[id]
+	return m, ok
+}
+func (f *fakeSidecarMgr) SavePrivateConfig(id string, private map[string]any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	m := f.mfs[id]
+	m.Private = private
+	f.mfs[id] = m
+	return nil
+}
+
+type fakeSidecarBr struct {
+	status map[string]sidecarbridge.Status
+}
+
+func (b *fakeSidecarBr) Reconcile(ctx context.Context) error { return nil }
+func (b *fakeSidecarBr) Status(id string) sidecarbridge.Status {
+	return b.status[id]
+}
+func (b *fakeSidecarBr) Notify()                 {}
+func (b *fakeSidecarBr) Run(ctx context.Context) {}
+
+func newTestSidecarController() (*sidecarController, *fakeSidecarMgr, *fakeSidecarBr) {
+	mgr := &fakeSidecarMgr{
+		snaps: map[string]sidecarhost.Snapshot{}, mfs: map[string]sidecarhost.Manifest{},
+	}
+	br := &fakeSidecarBr{status: map[string]sidecarbridge.Status{}}
+	return newSidecarController(mgr, br), mgr, br
+}
+
+func doSidecarReq(h http.Handler, method, path string, body any) (*httptest.ResponseRecorder, map[string]any) {
+	var buf bytes.Buffer
+	if body != nil {
+		b, _ := json.Marshal(body)
+		buf.Write(b)
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var m map[string]any
+	if rec.Body.Len() > 0 {
+		_ = json.Unmarshal(rec.Body.Bytes(), &m)
+	}
+	return rec, m
+}
+
+func TestSidecarRoutesListOmitsTokensAndPrivate(t *testing.T) {
+	ctrl, mgr, br := newTestSidecarController()
+	mgr.snaps["hermes"] = sidecarhost.Snapshot{
+		ID: "hermes", Name: "Hermes", Version: "1.0", State: sidecarhost.StateRunning,
+		Port: 58123, BaseURL: "http://127.0.0.1:58123", PanelURL: "http://127.0.0.1:58123/", EnabledByUser: true,
+	}
+	mgr.mfs["hermes"] = sidecarhost.Manifest{ID: "hermes", Private: map[string]any{"mail_api_key": "SECRET-PRIVATE-VALUE"}}
+	br.status["hermes"] = sidecarbridge.Status{Kind: "chat", Models: []string{"m1"}}
+
+	mux := http.NewServeMux()
+	ctrl.routes(mux)
+	rec, body := doSidecarReq(mux, "GET", "/api/sidecars", nil)
+	if rec.Code != 200 {
+		t.Fatalf("list status = %d body=%v", rec.Code, body)
+	}
+	raw := strings.ToLower(rec.Body.String())
+	if strings.Contains(raw, "secret-private-value") || strings.Contains(raw, "token") {
+		t.Fatalf("list response must not contain tokens or private secrets: %s", rec.Body.String())
+	}
+	plugins, ok := body["plugins"].([]any)
+	if !ok || len(plugins) != 1 {
+		t.Fatalf("plugins must be array of 1, got %T %v", body["plugins"], body["plugins"])
+	}
+	row := plugins[0].(map[string]any)
+	if row["kind"] != "chat" || row["panelAvailable"] != true {
+		t.Fatalf("row fields wrong: %v", row)
+	}
+}
+
+func TestSidecarOpenPanelURLRules(t *testing.T) {
+	ctrl, mgr, br := newTestSidecarController()
+	br.status["pop"] = sidecarbridge.Status{Kind: "service", Models: nil}
+	br.status["p1"] = sidecarbridge.Status{Kind: "chat", Models: []string{"m1", "m2"}}
+
+	mux := http.NewServeMux()
+	ctrl.routes(mux)
+
+	// 1. panel_url wins over dynamic port, loopback only, no key in query
+	mgr.snaps["pop"] = sidecarhost.Snapshot{ID: "pop", State: sidecarhost.StateRunning, Port: 58100, BaseURL: "http://127.0.0.1:58100"}
+	mgr.mfs["pop"] = sidecarhost.Manifest{ID: "pop", Private: map[string]any{"panel": "sidecar", "panel_url": "http://127.0.0.1:28000/"}}
+	rec, body := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "pop"})
+	if rec.Code != 200 {
+		t.Fatalf("panel_url open failed: %d %v", rec.Code, body)
+	}
+	u, _ := body["url"].(string)
+	if !strings.HasPrefix(u, "http://127.0.0.1:28000/") {
+		t.Fatalf("panel_url should be used directly without 302, got %q", u)
+	}
+	if strings.Contains(u, "key=") {
+		t.Fatalf("open panel URL must never include key param: %q", u)
+	}
+
+	// 2. non-loopback panel_url rejected with no fallback to dynamic port
+	mgr.snaps["bad"] = sidecarhost.Snapshot{ID: "bad", State: sidecarhost.StateRunning, Port: 58101, BaseURL: "http://127.0.0.1:58101"}
+	mgr.mfs["bad"] = sidecarhost.Manifest{ID: "bad", Private: map[string]any{"panel": "sidecar", "panel_url": "http://192.168.1.99:28000/"}}
+	rec2, body2 := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "bad"})
+	if rec2.Code != 409 || body2["code"] != "panel_unavailable" {
+		t.Fatalf("non-loopback panel_url must be rejected 409 panel_unavailable: %d %v", rec2.Code, body2)
+	}
+
+	// 3. sidecar dynamic port always fresh from live state (latest port on click)
+	mgr.snaps["p1"] = sidecarhost.Snapshot{ID: "p1", State: sidecarhost.StateRunning, Port: 58110, BaseURL: "http://127.0.0.1:58110"}
+	mgr.mfs["p1"] = sidecarhost.Manifest{ID: "p1", Private: map[string]any{"panel": "sidecar"}}
+	_, b3 := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "p1"})
+	u3, _ := b3["url"].(string)
+	if !strings.HasPrefix(u3, "http://127.0.0.1:58110/") {
+		t.Fatalf("sidecar panel should use live dynamic port: %q", u3)
+	}
+	mgr.snaps["p1"] = sidecarhost.Snapshot{ID: "p1", State: sidecarhost.StateRunning, Port: 58111, BaseURL: "http://127.0.0.1:58111"}
+	_, b4 := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "p1"})
+	u4, _ := b4["url"].(string)
+	if !strings.HasPrefix(u4, "http://127.0.0.1:58111/") {
+		t.Fatalf("sidecar panel must re-read latest port on click, got %q", u4)
+	}
+
+	// 4. panel_port fallback
+	mgr.snaps["mmx"] = sidecarhost.Snapshot{ID: "mmx", State: sidecarhost.StateRunning, Port: 58120, BaseURL: "http://127.0.0.1:58120"}
+	mgr.mfs["mmx"] = sidecarhost.Manifest{ID: "mmx", Private: map[string]any{"panel_port": float64(11455)}}
+	_, b5 := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "mmx"})
+	if u5, _ := b5["url"].(string); !strings.HasPrefix(u5, "http://127.0.0.1:11455/") {
+		t.Fatalf("panel_port URL wrong: %q", u5)
+	}
+
+	// 5. stopped plugin -> panel_unavailable 409
+	mgr.snaps["p1"] = sidecarhost.Snapshot{ID: "p1", State: sidecarhost.StateStopped}
+	rec6, body6 := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "p1"})
+	if rec6.Code != 409 || body6["code"] != "panel_unavailable" {
+		t.Fatalf("stopped sidecar panel must be unavailable: %d %v", rec6.Code, body6)
+	}
+
+	// 6. client supplied url rejected
+	mgr.snaps["p1"] = sidecarhost.Snapshot{ID: "p1", State: sidecarhost.StateRunning, Port: 58111, BaseURL: "http://127.0.0.1:58111"}
+	rec7, body7 := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "p1", "url": "http://127.0.0.1:9999/"})
+	if rec7.Code != 400 || rec7.Body.String() == "" || strings.Contains(rec7.Body.String(), "9999") {
+		t.Fatalf("client-supplied url must be rejected without echoing it: %d %v", rec7.Code, body7)
+	}
+}
+
+func TestSidecarConfigAndStartErrorCodes(t *testing.T) {
+	ctrl, mgr, _ := newTestSidecarController()
+	mgr.snaps["p"] = sidecarhost.Snapshot{ID: "p", Name: "P", State: sidecarhost.StateStopped}
+	mgr.mfs["p"] = sidecarhost.Manifest{ID: "p", Private: map[string]any{"panel": "sidecar", "k": "v1"}}
+	mgr.saveErr = sidecarhost.ErrReadOnlyDir
+	mgr.startErr = fmt.Errorf("%w: 11455", sidecarhost.ErrPortConflict)
+	mgr.snaps["p"] = sidecarhost.Snapshot{ID: "p", State: sidecarhost.StateConflict, ErrorCode: "port_conflict"}
+
+	mux := http.NewServeMux()
+	ctrl.routes(mux)
+
+	rec, body := doSidecarReq(mux, "POST", "/api/sidecar/config", map[string]any{"id": "p", "private": map[string]any{"k": "v2"}})
+	if rec.Code != http.StatusForbidden || body["code"] != "readonly_dir" {
+		t.Fatalf("Program Files readonly should be 403 readonly_dir, got %d %v", rec.Code, body)
+	}
+
+	rec2, body2 := doSidecarReq(mux, "POST", "/api/sidecar/start", map[string]any{"id": "p"})
+	if rec2.Code != http.StatusConflict || body2["code"] != "port_conflict" {
+		t.Fatalf("port conflict should be 409 port_conflict, got %d %v", rec2.Code, body2)
+	}
+
+	// read private config for editor returns private map
+	rec3, body3 := doSidecarReq(mux, "GET", "/api/sidecar/config?id=p", nil)
+	if rec3.Code != 200 || body3["private"].(map[string]any)["k"] != "v1" {
+		t.Fatalf("config read failed: %d %v", rec3.Code, body3)
+	}
+}
+
+func TestSidecarRoutesFramedAndWindowKeyProtection(t *testing.T) {
+	ctrl, mgr, _ := newTestSidecarController()
+	mgr.snaps["p1"] = sidecarhost.Snapshot{ID: "p1", State: sidecarhost.StateRunning, Port: 58110, BaseURL: "http://127.0.0.1:58110"}
+	mgr.mfs["p1"] = sidecarhost.Manifest{ID: "p1", Private: map[string]any{"panel": "sidecar"}}
+
+	mux := http.NewServeMux()
+	ctrl.routes(mux)
+	chain := appPageOnly("window-secret", noFramedAPI(mux))
+
+	// valid app window write
+	req := httptest.NewRequest("POST", "/api/sidecar/open-panel", strings.NewReader(`{"id":"p1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(windowNameHeader, "main")
+	req.Header.Set(windowKeyHeader, "window-secret")
+	rec := httptest.NewRecorder()
+	chain.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("legitimate window write should pass: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// sandboxed plugin iframe (Origin: null)
+	r2 := httptest.NewRequest("POST", "/api/sidecar/open-panel", strings.NewReader(`{"id":"p1"}`))
+	r2.Header.Set(windowNameHeader, "main")
+	r2.Header.Set(windowKeyHeader, "window-secret")
+	r2.Header.Set("Origin", "null")
+	rec2 := httptest.NewRecorder()
+	chain.ServeHTTP(rec2, r2)
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("Origin:null iframe must be forbidden: got %d", rec2.Code)
+	}
+
+	// write without window key (plugin page in same origin without key)
+	r3 := httptest.NewRequest("POST", "/api/sidecar/open-panel", strings.NewReader(`{"id":"p1"}`))
+	r3.Header.Set(windowNameHeader, "main")
+	rec3 := httptest.NewRecorder()
+	chain.ServeHTTP(rec3, r3)
+	if rec3.Code != http.StatusForbidden {
+		t.Fatalf("write without window key must be forbidden: got %d", rec3.Code)
+	}
+}
+
+func TestSidecarRealManagerDirRouteValidation(t *testing.T) {
+	mgr, err := sidecarhost.NewManager(sidecarhost.Deps{
+		ConfigPath:   filepath.Join(t.TempDir(), "sidecar.json"),
+		ScanInterval: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	br, err := sidecarbridge.New(mgr, sidecarbridge.Deps{StatePath: filepath.Join(t.TempDir(), "bridge-state.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl := newSidecarController(mgr, br)
+	mux := http.NewServeMux()
+	ctrl.routes(mux)
+
+	// relative dir rejected 400 and pluginsDir stays ""
+	rec, _ := doSidecarReq(mux, "POST", "/api/sidecar/dir", map[string]any{"dir": "relative/dir"})
+	if rec.Code != 400 {
+		t.Fatalf("relative dir must return 400, got %d", rec.Code)
+	}
+	_, lbody := doSidecarReq(mux, "GET", "/api/sidecars", nil)
+	if lbody["pluginsDir"] != "" || len(lbody["plugins"].([]any)) != 0 {
+		t.Fatalf("pluginsDir must remain empty after rejected dir: %v", lbody)
+	}
+
+	// valid temp dir accepted without spawning anything
+	vdir := t.TempDir()
+	rec2, _ := doSidecarReq(mux, "POST", "/api/sidecar/dir", map[string]any{"dir": vdir})
+	if rec2.Code != 200 {
+		t.Fatalf("valid dir should return 200, got %d body=%s", rec2.Code, rec2.Body.String())
+	}
+
+	// close controller stops manager cleanly
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ctrl.close(ctx)
+	ctrl2, mgr2, _ := newTestSidecarController()
+	ctrl2.close(ctx)
+	if !mgr2.closedCalled {
+		t.Fatal("controller close must close underlying manager")
+	}
+}
