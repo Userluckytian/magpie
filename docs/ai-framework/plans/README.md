@@ -18,4 +18,4 @@ YYYY-MM-DD-phase-<slug>.md
 
 | 日期 | 计划文件 | 关联 IL | 状态 |
 |------|----------|---------|------|
-| 2026-12-28 | [2026-12-28-phase-sidecar-host-mvp.md](2026-12-28-phase-sidecar-host-mvp.md) | `IL-20261228-03` | 实施中（Task 1–5 已提交，Task 6 全量验证进行中） |
+| 2026-12-28 | [2026-12-28-phase-sidecar-host-mvp.md](2026-12-28-phase-sidecar-host-mvp.md) | `IL-20261228-03` | 待验收（代码与自证完成，待独立 phase-acceptor 验收） |
