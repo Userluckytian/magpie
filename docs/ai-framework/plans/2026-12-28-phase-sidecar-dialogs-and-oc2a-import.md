@@ -5,11 +5,11 @@
 - **目标（Goal）**：① 把「插件 → 已安装」Sidecar 卡片上内联展开的【编辑】（私有配置）与【暴露模型】改成居中 dialog 弹窗（对齐 40000 管理面弹窗：固定标题栏与底部操作区、正文滚动、`role="dialog"`/`aria-modal`），让卡片保持紧凑、模型选择不再拥挤；② 把 40000 opencode2api 管理面里的用户自定义供应商（`%APPDATA%\opencode2api-manager\config.json` 的 `providers` `type=custom` 条目）接入 magpie 现有「Import from other apps」导入流程，由用户勾选导入为 magpie 供应商。供应商页 Sidecar 插件区域保持现状不改（用户明确确认）。
 - **运行分支**：`custom-dev`
 - **基线 commit**：`3c7e8075a0e9c39600e1306c595837a796e3b922`
-- **计划验收 HEAD**：实施后回填
+- **计划验收 HEAD**：`6415581d633a9e3172ff9d8f8b2125375114950a`（待独立验收核对）
 - **关联 Issue-Log**：`IL-20261228-09`（Task 1：弹窗化）、`IL-20261228-10`（Task 2：opencode2api 自定义供应商导入）。关联已关闭 `IL-20261228-11`（定时任务/签到等兼容性咨询答复，无代码）；`IL-20261228-12`（OpenCode 菜单方向）处于**暂缓**，严禁纳入本阶段。`IL-20261228-04` 保持独立 `待处理`。
 - **运行模式**：交互式（计划经用户确认后再实施；实施后独立 `phase-acceptor` 验收）
 - **审查档位**：标准
-- **计划状态**：已确认（2026-12-28 20:03 用户回复「嗯，做吧」，进入实施）
+- **计划状态**：实施完成，待独立 `phase-acceptor` 验收（Task 1 `1e295991c`；Task 2 `10bb18ce0`、`6415581d6`）
 - **创建日期**：2026-12-28 18:22 (Asia/Shanghai)
 
 ## 1. 阶段开头：上阶段遗留（硬性小节）
@@ -71,6 +71,7 @@
 
 ### Task 1：Sidecar「编辑」「暴露模型」居中 dialog 弹窗（IL-20261228-09）
 
+- **状态**：已完成（commit `1e295991c`，自证通过，待独立验收）
 - **关联 Issue-Log**：`IL-20261228-09`
 - **目标文件**：`internal/gui/assets/sidecar.js`、`internal/gui/assets/app.css`（或 sidecar 自注入样式）、`internal/gui/tests/sidecar-section.test.cjs`（及必要的辅助测试）、`docs/subsystems/sidecar-plugins.md`
 - **行为契约**：
@@ -87,6 +88,7 @@
 
 ### Task 2：opencode2api 用户自定义供应商导入源（IL-20261228-10）
 
+- **状态**：已完成（commits `10bb18ce0`、`6415581d6`，自证通过，待独立验收）
 - **关联 Issue-Log**：`IL-20261228-10`
 - **目标文件**：`internal/provider/importapps.go`（或新增 `internal/provider/import_opencode2api.go` 并注册进 `appReaders`）、新增 `internal/provider/import_opencode2api_test.go`、`internal/gui/assets/importapps.js`、`internal/gui/importapps.go`/测试（如需）、`docs/subsystems/providers-accounts.md`
 - **行为契约**：
@@ -106,14 +108,14 @@
 
 | # | 命令 | 目的 / 期望 | 实测结果（执行方填） |
 |---|------|-------------|----------------------|
-| V1 | `gofmt -l`（本阶段改动 Go 文件） | 无输出 | 待执行 |
-| V2 | Sandbox `go test -mod=readonly -tags nogui -race ./internal/provider -run 'Import|OpenCode2API' -count=1 -timeout=180s` | 新导入源解析/映射/多 key/禁用标记/不写源文件全过 | 待执行 |
-| V3 | Sandbox `go test -mod=readonly -tags nogui -race ./internal/gui -run 'Import|Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI' -count=1 -timeout=240s` | GUI 导入、Sidecar、预算与路由守卫全过 | 待执行 |
-| V4 | Sandbox `go test -mod=readonly ./internal/cli -run 'TestEveryRouteHasACommandOrIsNamed' -count=1 -timeout=60s` | CLI parity 守卫全过 | 待执行 |
-| V5 | `node --test internal/gui/tests/sidecar-unit.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs` | 纯逻辑与 i18n/nav 守卫全过 | 待执行 |
-| V6 | `node --test --test-name-pattern=chromium internal/gui/tests/sidecar-section.test.cjs`（`NODE_PATH` + `PLAYWRIGHT_CHANNEL=msedge`） | 弹窗结构、滚动、保存/取消/Esc、取消勾选/搜索/通配符、4s 轮询不丢草稿、只读配置全过 | 待执行 |
-| V7 | `GOOS=linux CGO_ENABLED=0 go vet -mod=readonly -tags nogui ./internal/gui ./internal/provider` | 跨平台 vet 通过 | 待执行 |
-| V8 | `git diff --check` + `git diff --stat` 红线核对 | 无空白错误；`provider.go`、`app.js`、`index.html`、预算常量、`go.mod/go.sum` 零改动 | 待执行 |
+| V1 | `gofmt -l`（本阶段改动 Go 文件） | 无输出 | 通过：4 个 Go 文件无输出 |
+| V2 | Sandbox `go test -mod=readonly -tags nogui -race ./internal/provider -run 'Import|OpenCode2API' -count=1 -timeout=180s` | 新导入源解析/映射/多 key/禁用标记/不写源文件全过 | 通过：`ok github.com/yetone/magpie/internal/provider 12.848s` |
+| V3 | Sandbox `go test -mod=readonly -tags nogui -race ./internal/gui -run 'Import|Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI' -count=1 -timeout=240s` | GUI 导入、Sidecar、预算与路由守卫全过 | 通过：`ok github.com/yetone/magpie/internal/gui 18.291s` |
+| V4 | Sandbox `go test -mod=readonly ./internal/cli -run 'TestEveryRouteHasACommandOrIsNamed' -count=1 -timeout=60s` | CLI parity 守卫全过 | 通过：`ok github.com/yetone/magpie/internal/cli 1.229s`（同时带 `-tags nogui` 跑 `TestEveryRouteHasACommandOrIsNamed|TestEveryRouteIsNamedForTheCLI`） |
+| V5 | `node --test internal/gui/tests/sidecar-unit.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs` | 纯逻辑与 i18n/nav 守卫全过 | 通过：24/24 pass（62.8s） |
+| V6 | `node --test --test-name-pattern=chromium internal/gui/tests/sidecar-section.test.cjs`（`NODE_PATH` + `PLAYWRIGHT_CHANNEL=msedge`） | 弹窗结构、滚动、保存/取消/Esc、取消勾选/搜索/通配符、4s 轮询不丢草稿、只读配置全过 | 通过：7/7 pass（54.2s）；另运行新增 `import-opencode2api.test.cjs` 10/10 pass（5 语言 × 2 宽度） |
+| V7 | `GOOS=linux CGO_ENABLED=0 go vet -mod=readonly -tags nogui ./internal/gui ./internal/provider` | 跨平台 vet 通过 | 通过：无输出 |
+| V8 | `git diff --check` + `git diff --stat` 红线核对 | 无空白错误；`provider.go`、`app.js`、`index.html`、预算常量、`go.mod/go.sum` 零改动 | 通过：`git status --porcelain` 为空、`git diff --check` 无输出、红线文件均 unchanged、工作区干净 |
 
 （全仓 `go test ./...` 与 `internal/gui` 全包沿用 `IL-20261228-04` 记录的本机环境/基线限制不重跑；受影响包定向 `-race` 与全部相关守卫已覆盖。）
 
@@ -121,11 +123,11 @@
 
 | 编号 | 验收标准（可观察、可复验） | 关联 Task / IL | 验证方式（命令或检查点） | 自证结果 | 独立验收结果 |
 |------|----------------------------|----------------|--------------------------|----------|--------------|
-| AC-1 | 插件→已安装点击【暴露模型】弹出居中 dialog（`role="dialog"`、`aria-modal="true"`、标题含插件名/暴露模型、右上角关闭），卡片内不再内联展示暴露面板；模型清单在独立滚动区（高度大于原 220px 且不溢出弹窗），搜索/全选/全不选/恢复默认/通配符/保存 payload 与旧行为一致 | Task 1 / IL-09 | V6 浏览器断言 | 待执行 | |
-| AC-2 | 点击【编辑】弹出居中 dialog（标题含插件名与 `provider_private_configs`），JSON 编辑区可编辑/`configEditable=false` 只读禁用保存并提示；保存/取消/错误显示等价现状；Esc 关闭、遮罩点击不关闭、4s 轮询不销毁打开弹窗与草稿 | Task 1 / IL-09 | V6 浏览器断言 | 待执行 | |
-| AC-3 | `ImportSources()` 出现 `opencode2api` 源（`asked=true` 不参与 discovery），读取 `%APPDATA%\opencode2api-manager\config.json` 的 `custom` 条目并按映射表生成 magpie Provider（协议 URL/BaseAPI、多 Key、Models、Routing、Proxy、Off）；缺失文件 `Found=false` 不报错；未知协议可读 Skip | Task 2 / IL-10 | V2 Go 测试 | 待执行 | |
-| AC-4 | `/api/importapps` 输出中 `opencode2api` 条目密钥已掩码/清空；POST 导入时服务端按 Ref 重读配置；测试过程中源文件字节未变；导入弹窗 tab 显示图标且可正常勾选导入 | Task 2 / IL-10 | V2/V3 Go 测试 + V6（若加页面断言） | 待执行 | |
-| AC-5 | 两侧既有测试不回归：`sidecar-unit`/i18n/nav 守卫、`sidecar-section` 全部旧行为、预算/路由守卫、CLI parity 全过；「供应商→Sidecar 插件」区域无 diff；`app.js`/`index.html`/`provider.go`/预算常量/`go.mod`/`.gitignore` 无改动；相关文档同步 | Task 1+2 | V1–V8 | 待执行 | |
+| AC-1 | 插件→已安装点击【暴露模型】弹出居中 dialog（`role="dialog"`、`aria-modal="true"`、标题含插件名/暴露模型、右上角关闭），卡片内不再内联展示暴露面板；模型清单在独立滚动区（高度大于原 220px 且不溢出弹窗），搜索/全选/全不选/恢复默认/通配符/保存 payload 与旧行为一致 | Task 1 / IL-09 | V6 浏览器断言 | 通过：`1e295991c`，V6 7/7 pass | |
+| AC-2 | 点击【编辑】弹出居中 dialog（标题含插件名与 `provider_private_configs`），JSON 编辑区可编辑/`configEditable=false` 只读禁用保存并提示；保存/取消/错误显示等价现状；Esc 关闭、遮罩点击不关闭、4s 轮询不销毁打开弹窗与草稿 | Task 1 / IL-09 | V6 浏览器断言 | 通过：`1e295991c`，V6 7/7 pass | |
+| AC-3 | `ImportSources()` 出现 `opencode2api` 源（`asked=true` 不参与 discovery），读取 `%APPDATA%\opencode2api-manager\config.json` 的 `custom` 条目并按映射表生成 magpie Provider（协议 URL/BaseAPI、多 Key、Models、Routing、Proxy、Off）；缺失文件 `Found=false` 不报错；未知协议可读 Skip | Task 2 / IL-10 | V2 Go 测试 | 通过：`10bb18ce0`，V2 `ok`（12.848s） | |
+| AC-4 | `/api/importapps` 输出中 `opencode2api` 条目密钥已掩码/清空；POST 导入时服务端按 Ref 重读配置；测试过程中源文件字节未变；导入弹窗 tab 显示图标且可正常勾选导入 | Task 2 / IL-10 | V2/V3 Go 测试 + V6（若加页面断言） | 通过：V2/V3 `ok`；`import-opencode2api.test.cjs` 10/10 pass（图标/勾选/off 未勾选/跳过禁用/picks） | |
+| AC-5 | 两侧既有测试不回归：`sidecar-unit`/i18n/nav 守卫、`sidecar-section` 全部旧行为、预算/路由守卫、CLI parity 全过；「供应商→Sidecar 插件」区域无 diff；`app.js`/`index.html`/`provider.go`/预算常量/`go.mod`/`.gitignore` 无改动；相关文档同步 | Task 1+2 | V1–V8 | 通过：V1–V8 全过，红线文件零改动，文档已同步 | |
 
 ## 7. 风险与降级方案
 
