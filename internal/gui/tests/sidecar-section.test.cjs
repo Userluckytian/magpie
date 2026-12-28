@@ -81,6 +81,20 @@ test("chromium: Sidecar block renders and globe opens loopback panel in desktop 
       await page.addInitScript(() => { window.__popupCalls = []; });
       await page.route("**/*", f.route);
       await page.goto("http://magpie.test/?view=providers");
+
+      // Default collapsed: compact header bar shows count without rows taking space
+      await page.waitForFunction(() => document.querySelector("#sidecarHost .sc-count")?.textContent === "4");
+      const foldBtn = page.locator("#sidecarHost .sc-fold");
+      assert.equal(await foldBtn.count(), 1, "Sidecar card has a fold header button");
+      assert.equal(await foldBtn.getAttribute("aria-expanded"), "false", "first visit starts collapsed");
+      assert.equal(await page.locator("#sidecarHost .sc-body").isVisible(), false, "body hidden while collapsed");
+      assert(await page.locator("#sidecarHost .sc-card").evaluate((el) => el.getBoundingClientRect().height) < 100, "collapsed card stays under 100px tall");
+
+      // Expand via header click
+      await foldBtn.click();
+      assert.equal(await foldBtn.getAttribute("aria-expanded"), "true");
+      assert.equal(await page.locator("#sidecarHost .sc-body").isVisible(), true, "body visible after expand");
+
       await page.locator("#sidecarHost .sc-row").nth(3).waitFor();
       assert.equal(await page.locator("#sidecarHost .sc-row").count(), 4);
       const globes = page.locator("#sidecarHost .sc-globe");
@@ -132,6 +146,23 @@ test("chromium: Sidecar block renders and globe opens loopback panel in desktop 
         await dirInput.fill("D:/user-draft-not-saved");
         await page.waitForTimeout(4500);
         assert.equal(await dirInput.inputValue(), "D:/user-draft-not-saved", "background poll must not overwrite typed draft");
+
+        // Folding keeps drafts and persists collapsed state across reloads
+        await foldBtn.click();
+        assert.equal(await foldBtn.getAttribute("aria-expanded"), "false");
+        await foldBtn.click();
+        assert.equal(await dirInput.inputValue(), "D:/user-draft-not-saved", "collapse/expand must preserve unsaved input draft");
+
+        await foldBtn.click(); // collapse and reload to check persistence
+        await page.reload();
+        await page.waitForFunction(() => document.querySelector("#sidecarHost .sc-count")?.textContent === "4");
+        const foldAfterReload = page.locator("#sidecarHost .sc-fold");
+        assert.equal(await foldAfterReload.getAttribute("aria-expanded"), "false", "explicit collapse persists across reload");
+        await foldAfterReload.click();
+        assert.equal(await foldAfterReload.getAttribute("aria-expanded"), "true", "explicit expand persists and expands");
+        await page.reload();
+        await page.waitForFunction(() => document.querySelector("#sidecarHost .sc-count")?.textContent === "4");
+        assert.equal(await page.locator("#sidecarHost .sc-fold").getAttribute("aria-expanded"), "true", "explicit expand persists across reload");
       }
 
       assert.equal(await page.evaluate(() => window.__popupCalls.length), 0);
@@ -156,6 +187,9 @@ test("chromium: Sidecar globe opens a new tab in magpie web mode", { timeout: 60
   });
   await page.route("**/*", f.route);
   await page.goto("http://magpie.test/?view=providers");
+  await page.waitForFunction(() => document.querySelector("#sidecarHost .sc-count")?.textContent === "4");
+  assert.equal(await page.locator("#sidecarHost .sc-fold").getAttribute("aria-expanded"), "false", "web mode also defaults to collapsed");
+  await page.locator("#sidecarHost .sc-fold").click();
   await page.locator("#sidecarHost .sc-globe").nth(0).waitFor();
   await page.locator("#sidecarHost .sc-globe").nth(0).click();
   await page.waitForFunction(() => (window.__openedUrls || []).length > 0);

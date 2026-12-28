@@ -22,6 +22,33 @@ export function isActiveState(state) {
   return state === "running" || state === "starting" || state === "need_config";
 }
 
+const COLLAPSE_KEY = "magpie.sidecarCollapsed";
+
+export function collapsedFromStored(raw) {
+  return raw !== "0";
+}
+
+function loadCollapsed() {
+  try { return collapsedFromStored(window.localStorage.getItem(COLLAPSE_KEY)); } catch { return true; }
+}
+
+function saveCollapsed(collapsed) {
+  try { window.localStorage.setItem(COLLAPSE_KEY, collapsed ? "1" : "0"); } catch {}
+}
+
+function applyCollapsed(card, collapsed) {
+  const btn = card.querySelector(".sc-fold");
+  const body = card.querySelector(".sc-body");
+  if (!btn || !body) return;
+  btn.setAttribute("aria-expanded", String(!collapsed));
+  body.hidden = collapsed;
+  body.style.display = collapsed ? "none" : "";
+  card.style.padding = collapsed ? "6px 12px" : "12px";
+  card.style.marginBottom = collapsed ? "8px" : "12px";
+  const arrow = card.querySelector(".sc-arrow");
+  if (arrow) arrow.style.transform = collapsed ? "" : "rotate(90deg)";
+}
+
 const GLOBE_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9s1.2-6.5 3.6-9z"/></svg>';
 
 let lastListJSON = "";
@@ -74,10 +101,39 @@ function buildSkeleton(host) {
   card.style.border = "1px solid var(--border, rgba(128,128,128,.25))";
   card.style.borderRadius = "10px";
 
-  const head = make("div", "sc-title", t("Sidecar plugins"));
-  head.style.fontWeight = "600";
-  head.style.marginBottom = "6px";
+  const foldBtn = make("button", "fold sc-fold");
+  foldBtn.type = "button";
+  foldBtn.style.display = "flex";
+  foldBtn.style.width = "100%";
+  foldBtn.style.alignItems = "center";
+  foldBtn.style.justifyContent = "space-between";
+  foldBtn.style.gap = "8px";
+  foldBtn.style.padding = "0";
+  foldBtn.style.margin = "0";
+  foldBtn.style.background = "transparent";
+  foldBtn.style.border = "0";
+  foldBtn.style.cursor = "pointer";
+  foldBtn.style.textAlign = "left";
+  foldBtn.setAttribute("aria-controls", "sidecarBody");
+
+  const titleSpan = make("span", "sc-title", t("Sidecar plugins"));
+  titleSpan.style.fontWeight = "600";
+  const meta = make("span", "sub sc-head-meta");
+  meta.style.display = "inline-flex";
+  meta.style.alignItems = "center";
+  meta.style.gap = "8px";
+  const countSpan = make("span", "sc-count", "0");
+  const arrow = make("span", "sc-arrow", "▸");
+  arrow.style.display = "inline-block";
+  arrow.setAttribute("aria-hidden", "true");
+  meta.append(countSpan, arrow);
+  foldBtn.append(titleSpan, meta);
+
+  const body = make("div", "sc-body");
+  body.id = "sidecarBody";
+
   const note = make("div", "sub sc-note", t("Sidecar plugins run only when you click Start. Same plugin in opencode2api must be stopped first."));
+  note.style.marginTop = "6px";
   note.style.marginBottom = "10px";
 
   const dirRow = make("div", "sc-dir-row");
@@ -160,8 +216,16 @@ function buildSkeleton(host) {
     }
   };
 
-  card.append(head, note, dirRow, msg, list, ed);
+  foldBtn.onclick = () => {
+    const nextCollapsed = foldBtn.getAttribute("aria-expanded") === "true";
+    applyCollapsed(card, nextCollapsed);
+    saveCollapsed(nextCollapsed);
+  };
+
+  body.append(note, dirRow, msg, list, ed);
+  card.append(foldBtn, body);
   host.append(card);
+  applyCollapsed(card, loadCollapsed());
   host.hidden = false;
 }
 
@@ -306,10 +370,13 @@ function drawRows(card, plugins, force) {
 
 async function refreshSidecars(card, force) {
   const data = await api("sidecars");
+  const plugins = Array.isArray(data.plugins) ? data.plugins : [];
   const dir = data.pluginsDir || "";
   const input = card.querySelector(".sc-dir");
   if (input && (!input.dataset.dirty || force) && document.activeElement !== input) input.value = dir;
-  drawRows(card, Array.isArray(data.plugins) ? data.plugins : [], force);
+  const count = card.querySelector(".sc-count");
+  if (count) count.textContent = String(plugins.length);
+  drawRows(card, plugins, force);
 }
 
 window.renderSidecarHost = function renderSidecarHost() {

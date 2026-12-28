@@ -26,3 +26,12 @@ test("sidecar state keys and globe panel availability", async () => {
   assert.equal(m.canOpenPanel(null), false);
   assert.equal(typeof globalThis.window.renderSidecarHost, "function");
 });
+
+test("sidecar collapsed preference defaults to collapsed unless explicitly expanded", async () => {
+  const m = await import("../assets/sidecar.js");
+  assert.equal(m.collapsedFromStored(null), true, "first visit defaults to collapsed");
+  assert.equal(m.collapsedFromStored(undefined), true, "no storage entry defaults to collapsed");
+  assert.equal(m.collapsedFromStored("1"), true, "stored collapsed stays collapsed");
+  assert.equal(m.collapsedFromStored("0"), false, "explicitly expanded stays expanded");
+  assert.equal(m.collapsedFromStored("unexpected"), true, "unknown stored value safely defaults to collapsed");
+});

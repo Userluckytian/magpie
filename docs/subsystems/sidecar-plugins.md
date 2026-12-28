@@ -314,6 +314,18 @@ Operating rules to keep private payloads out of remote history:
    untrack files already committed and does not block `git add -f`. Before a
    push, verify `git ls-files local-sidecars sidecars` is empty and check
    `git ls-files` has no entries under private plugin payload paths.
+- The Sidecar card is **collapsed by default on first visit**: a single slim
+  fold header button (`.sc-fold`, native `fold` styling, `aria-expanded`,
+  `aria-controls="sidecarBody"`) shows the translated `Sidecar plugins` title,
+  live plugin count and a rotated arrow. Clicking it toggles `.sc-body`
+  visibility only — DOM nodes for the directory input and JSON editor are
+  preserved so unsaved drafts survive folding, and the 4 s background poll
+  keeps refreshing the count. The choice is persisted in browser
+  `localStorage` under `magpie.sidecarCollapsed` (`"0"` = expanded, anything
+  else/absent = collapsed) via `collapsedFromStored` (pure function, unit
+  tested). It introduces zero new i18n keys (reuses `Sidecar plugins` and
+  numeric count) and zero core-script bytes (`app.js`, `index.html`,
+  `i18n.js` untouched).
 ## Verification
 
 Chromium browser test with mocked API routes (`NODE_PATH` pointing at an installed `playwright` package, without adding repo `node_modules`): `node --test internal/gui/tests/sidecar-section.test.cjs` (Chromium only in environments without WebKit).
