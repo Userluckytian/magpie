@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/yetone/magpie/internal/provider"
@@ -15,13 +14,11 @@ import (
 
 func TestSidecarOwnedLookupDoesNotInitializeGlobal(t *testing.T) {
 	sidecarGlobalState.mu.Lock()
-	oldOnce, oldCtrl := sidecarGlobalState.once, sidecarGlobalState.ctrl
-	sidecarGlobalState.once = sync.Once{}
+	oldCtrl := sidecarGlobalState.ctrl
 	sidecarGlobalState.ctrl = nil
 	sidecarGlobalState.mu.Unlock()
 	t.Cleanup(func() {
 		sidecarGlobalState.mu.Lock()
-		sidecarGlobalState.once = oldOnce
 		sidecarGlobalState.ctrl = oldCtrl
 		sidecarGlobalState.mu.Unlock()
 	})
