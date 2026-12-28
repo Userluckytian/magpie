@@ -9,7 +9,7 @@
 - **关联 Issue-Log**：`IL-20261228-03`（链接：[../../issue-log/2026-12-28.md#il-20261228-03](../../issue-log/2026-12-28.md#il-20261228-03)）
 - **运行模式**：**交互式**（本阶段计划经用户确认后才进入实施；本阶段验收完成后向用户汇报，再讨论下一阶段是否扩展全部 15 个插件及增强项）
 - **审查档位**：**标准**（业务逻辑全部先红后绿测试 + 沙箱自证 + 独立 `phase-acceptor` 验收）
-- **计划状态**：待验收（用户已于 2026-12-28 12:09 确认计划；Task 1–Task 6 代码与自证完成，待独立 phase-acceptor 验收）
+- **计划状态**：有条件通过（独立验收于 2026-12-28 核对 HEAD `701a2f0c9`；AC-1～11 通过，遗留条件项 C1–C4 转下一阶段「阶段开头：上阶段遗留」处理）
 - **创建日期**：2026-12-28 12:00 (Asia/Shanghai)
 
 ## 1. 阶段开头：上阶段遗留（硬性小节）
@@ -272,19 +272,19 @@
 
 | 编号 | 验收标准（可观察、可复验） | 关联 Task / IL | 验证方式 | 自证结果 | 独立验收结果 |
 |------|----------------------------|----------------|----------|----------|--------------|
-| AC-1 | 未设置 Sidecar 目录时，启动管理器或轮询 `/api/sidecars` 不扫描、不 spawn 任何外部进程 | Task 1,2,4 / IL-20261228-03 | 单测断言 fake spawner 调用次数为 0 | ✅ `TestManagerDoesNotAutoStartOnNewOrSetDir` 断言即使 `enabledByUser:true` 预写配置也不自动拉起（start-count 文件始终 0），`SetDir` 不 spawn | 待独立验收 |
-| AC-2 | 清单解析拒绝 `id != 目录名`、`api_version != 1`、逃逸 `entry`，容忍 BOM，缺省 `expose_all` 语义正确；坏 JSON 保留旧配置不覆盖 | Task 1 / IL-20261228-03 | `internal/sidecarhost` 对应单测名 PASS | ✅ `TestLoadManifestDefaultsAndBOM` / `TestLoadManifestRejectsInvalid` / `TestLoadConfigCorruptKeepsFileAndReturnsError` 全过 | 待独立验收 |
-| AC-3 | `SavePrivateConfig` 只合并 `provider_private_configs`、原子写入且无 BOM；对 `Program Files` 路径返回 `readonly_dir` 且目标文件 SHA 不变 | Task 1 / IL-20261228-03 | `SavePrivateConfig` 测试（含 Program Files 模拟路径测试）PASS | ✅ `TestSavePrivateConfigMergesAndBacksUp`（私有对象整体替换、顶层不变、无 BOM、`.bak-sidecar` 备份）与 `TestSavePrivateConfigRejectsProgramFilesAndCorrupt`（`ErrReadOnlyDir` 且原文件不变）全过 | 待独立验收 |
-| AC-4 | `ready` 鉴权（auth/id/port）严格；stderr 大量输出与非状态 JSON 不阻塞不误判；`need_config` 保活后补 `ready` 转 running；意外退出自动退避重启，`Stop` 后绝不重启 | Task 2 / IL-20261228-03 | 假 sidecar 进程测试在 `-race` 下全过 | ✅ `TestManagerBadAuthNotRunning`、`TestManagerNoisyStderrAndNonStatusLines`（200KB stderr + 非状态 JSON 不误重启）、`TestManagerNeedConfigKeepsAliveThenReady`（同 PID）、`TestManagerCrashRestartAndStopStopsRestarts` 在 `-race` 下全过 | 待独立验收 |
-| AC-5 | `Stop` / `Close` 回收包括孙进程在内的整棵子进程树并在有界时间内返回，不留 goroutine 泄漏 | Task 2 / IL-20261228-03 | grandchild 回收测试与 `Manager.Close` 测试在 `-race` 下 PASS | ✅ `TestManagerStopKillsGrandchildTree` 验证孙进程监听端口关闭且孙进程 PID 不在 `proc.List` 进程列表；`Close` 在 8s 有界内完成，`-race` 全绿 | 待独立验收 |
-| AC-6 | `panel_port` 或 `require_ports` 已被外部监听时 `Start` 返回 `port_conflict` 且不 spawn、不杀外部占用者 | Task 2,4 / IL-20261228-03 | 测试用占用监听器前后 `Accept`/连接均正常 + 状态断言 | ✅ `TestManagerConflictRefusesWithoutSpawnOrKill`（占用端口不 spawn、外部监听器存活）与 GUI `port_conflict`/`external_running` 错误码测试全过 | 待独立验收 |
-| AC-7 | 对话插件桥接后 `GET /v1/models` 模型（按 C 的 `expose_all`/`exposed_models` 语义过滤）可经 `magpie` Provider 发起 chat 请求；模拟插件重启换端口与换 token 后请求自动打到**新端口**并带**新 Bearer token**，上游收到的 body `model` 为纯模型名 | Task 3 / IL-20261228-03 | 双 `httptest` 假上游端到端桥接测试断言端口、Auth 头与 body model | ✅ 真实假 sidecar + 真实 `gateway.New().Handler()` 的 `TestBridgeEndToEndGatewaySurvivesPortAndTokenRotation` 通过：重启换端口换 token 后请求打到新端口、带新 Bearer token、上游收到裸 `model:"m1"` | 待独立验收 |
-| AC-8 | 桥接重连更新绝不覆盖用户设置的 `Proxy`、`Routing`、`Fallback` 或用户裁剪后的 `Models`，也不把用户手动 `Off=true` 的 provider 强开；桥接因 sidecar 停止而自动停用的项在重启恢复后可正确恢复；`echo` 占位与 launcher 服务不生成可用对话模型 | Task 3 / IL-20261228-03 | 用户字段保留测试、`autoOff` 状态流转测试与分类测试 PASS | ✅ `TestBridgePreservesUserEditsOnTokenRotationAndClearsDir`（保留 `Proxy`、裁剪 `Models`、手动 `Off` 不被强开、`autoOff` 恢复）与 launcher/echo 分类测试通过；白名单语义经 C `vendors/remote/remote.go:146` 源码核对（空白名单=全暴露） | 待独立验收 |
-| AC-9 | `GET /api/sidecars` 等响应体绝不包含运行时 `PLUGIN_AUTH_TOKEN`；`open-panel` 路由完全服务端推导 URL，`panel_url` 优先且非 loopback 拒绝，不接受客户端任意 URL | Task 4 / IL-20261228-03 | 路由测试断言响应体无 token 子串、URL 优先级与拒绝用例 PASS | ✅ `TestSidecarRoutesListOmitsTokensAndPrivate` 断言响应无 token/私有密钥子串；`TestSidecarOpenPanelURLRules` 覆盖 `panel_url` 优先、非 loopback 409 拒绝、动态端口点击时最新值、`panel_port`、停用 409 与拒收客户端 `url` | 待独立验收 |
-| AC-10 | 新路由在 `settings_parity_test.go` 登记，`TestEveryRouteIsNamedForTheCLI` 与 `internal/cli` 路由 parity 测试通过；`OnShutdown` 清理在 `handedOver` 提前返回之前执行 | Task 4 / IL-20261228-03 | V3/V5 命令 PASS + 代码行核对 | ✅ `TestEveryRouteIsNamedForTheCLI` 与 `internal/cli TestEveryRouteHasACommandOrIsNamed` PASS；`app.go` 中 `shutdownSidecars()` 位于 `stopServing()` 之后、`if handedOver.Load()` 之前 | 待独立验收 |
-| AC-11 | `app.js` 与 core script 预算**未改常量且测试通过**，实测 `app.js` 增量 ≤400 B、core 增量 ≤600 B；界面逻辑全在懒加载 `sidecar.js` | Task 5 / IL-20261228-03 | V3 测试 PASS + node 预算计算脚本输出 | ✅ `TestCoreScriptBudget` PASS 且常量未改；`app.js` 与 core 实测增量均为 **+100 B**（远低于 400B/600B 上限），全部逻辑在懒加载 `sidecar.js` | 待独立验收 |
-| AC-12 | 用户可见字符串全部走 `t()`，`zh`/`zh-TW`/`ja`/`de`/`ko` 五语言齐全；4 个无浏览器 GUI 守卫与 `internal/gui`/`internal/uilang` 测试通过 | Task 5 / IL-20261228-03 | V4/V8 命令退出码 0 | ⚠️ 部分：`i18n.js` 五语言键齐全（`i18n-keys`/`i18n-en-no-cjk` 全过），4 个无浏览器守卫与 `sidecar-unit` 19/19 通过，Chromium `sidecar-section` 4/4 通过；但 `go test ./internal/gui ./internal/uilang` 的 `internal/gui` 整包在本机因无 symlink 特权、沙箱误检本机 `zcode`、基线分配数红与窗口可见性测试超时未全绿（`internal/uilang` PASS）——详见 `IL-20261228-04` | 待独立验收 |
-| AC-13 | `go vet` 三目标与 `go test -tags nogui ./...` 全量结果如实记录（未跑项明确写未跑原因，不冒充全绿）；最终 `git status` 干净、`D:\Program Files` 与 C 零改动 | Task 6 / IL-20261228-03 | V6/V7/V9 实测输出与独立验收复核 | ✅ 已如实运行并完整记录：V6 三目标 vet 全 exit 0；V7 全仓 `-tags nogui ./...` 真实跑完（非全绿，141 ok / 31 fail pkgs，点名本改动的 2 条 HTTP 守卫已修复并复验绿）；V8 超时与基线红已记录；未跑/未支持项（WebKit、B 真插件接管联调）明确标未运行。V9 红线文件与 C/B 零改动已核对 | 待独立验收 |
+| AC-1 | 未设置 Sidecar 目录时，启动管理器或轮询 `/api/sidecars` 不扫描、不 spawn 任何外部进程 | Task 1,2,4 / IL-20261228-03 | 单测断言 fake spawner 调用次数为 0 | ✅ `TestManagerDoesNotAutoStartOnNewOrSetDir` 断言即使 `enabledByUser:true` 预写配置也不自动拉起（start-count 文件始终 0），`SetDir` 不 spawn | ✅ 独立复验通过（见 §9） |
+| AC-2 | 清单解析拒绝 `id != 目录名`、`api_version != 1`、逃逸 `entry`，容忍 BOM，缺省 `expose_all` 语义正确；坏 JSON 保留旧配置不覆盖 | Task 1 / IL-20261228-03 | `internal/sidecarhost` 对应单测名 PASS | ✅ `TestLoadManifestDefaultsAndBOM` / `TestLoadManifestRejectsInvalid` / `TestLoadConfigCorruptKeepsFileAndReturnsError` 全过 | ✅ 独立复验通过 |
+| AC-3 | `SavePrivateConfig` 只合并 `provider_private_configs`、原子写入且无 BOM；对 `Program Files` 路径返回 `readonly_dir` 且目标文件 SHA 不变 | Task 1 / IL-20261228-03 | `SavePrivateConfig` 测试（含 Program Files 模拟路径测试）PASS | ✅ `TestSavePrivateConfigMergesAndBacksUp`（私有对象整体替换、顶层不变、无 BOM、`.bak-sidecar` 备份）与 `TestSavePrivateConfigRejectsProgramFilesAndCorrupt`（`ErrReadOnlyDir` 且原文件不变）全过 | ✅ 独立复验通过 |
+| AC-4 | `ready` 鉴权（auth/id/port）严格；stderr 大量输出与非状态 JSON 不阻塞不误判；`need_config` 保活后补 `ready` 转 running；意外退出自动退避重启，`Stop` 后绝不重启 | Task 2 / IL-20261228-03 | 假 sidecar 进程测试在 `-race` 下全过 | ✅ `TestManagerBadAuthNotRunning`、`TestManagerNoisyStderrAndNonStatusLines`（200KB stderr + 非状态 JSON 不误重启）、`TestManagerNeedConfigKeepsAliveThenReady`（同 PID）、`TestManagerCrashRestartAndStopStopsRestarts` 在 `-race` 下全过 | ✅ 主路径独立复验通过（并发 Rescan/Start 竞态边界另列条件项 C2 跟进） |
+| AC-5 | `Stop` / `Close` 回收包括孙进程在内的整棵子进程树并在有界时间内返回，不留 goroutine 泄漏 | Task 2 / IL-20261228-03 | grandchild 回收测试与 `Manager.Close` 测试在 `-race` 下 PASS | ✅ `TestManagerStopKillsGrandchildTree` 验证孙进程监听端口关闭且孙进程 PID 不在 `proc.List` 进程列表；`Close` 在 8s 有界内完成，`-race` 全绿 | ✅ 独立复验通过 |
+| AC-6 | `panel_port` 或 `require_ports` 已被外部监听时 `Start` 返回 `port_conflict` 且不 spawn、不杀外部占用者 | Task 2,4 / IL-20261228-03 | 测试用占用监听器前后 `Accept`/连接均正常 + 状态断言 | ✅ `TestManagerConflictRefusesWithoutSpawnOrKill`（占用端口不 spawn、外部监听器存活）与 GUI `port_conflict`/`external_running` 错误码测试全过 | ✅ 独立复验通过 |
+| AC-7 | 对话插件桥接后 `GET /v1/models` 模型（按 C 的 `expose_all`/`exposed_models` 语义过滤）可经 `magpie` Provider 发起 chat 请求；模拟插件重启换端口与换 token 后请求自动打到**新端口**并带**新 Bearer token**，上游收到的 body `model` 为纯模型名 | Task 3 / IL-20261228-03 | 双 `httptest` 假上游端到端桥接测试断言端口、Auth 头与 body model | ✅ 真实假 sidecar + 真实 `gateway.New().Handler()` 的 `TestBridgeEndToEndGatewaySurvivesPortAndTokenRotation` 通过：重启换端口换 token 后请求打到新端口、带新 Bearer token、上游收到裸 `model:"m1"` | ✅ 独立复验通过（真实网关端到端轮换测试 `-race` 通过） |
+| AC-8 | 桥接重连更新绝不覆盖用户设置的 `Proxy`、`Routing`、`Fallback` 或用户裁剪后的 `Models`，也不把用户手动 `Off=true` 的 provider 强开；桥接因 sidecar 停止而自动停用的项在重启恢复后可正确恢复；`echo` 占位与 launcher 服务不生成可用对话模型 | Task 3 / IL-20261228-03 | 用户字段保留测试、`autoOff` 状态流转测试与分类测试 PASS | ✅ `TestBridgePreservesUserEditsOnTokenRotationAndClearsDir`（保留 `Proxy`、裁剪 `Models`、手动 `Off` 不被强开、`autoOff` 恢复）与 launcher/echo 分类测试通过；白名单语义经 C `vendors/remote/remote.go:146` 源码核对（空白名单=全暴露） | ✅ 独立复验通过（C 白名单语义经源码核对一致） |
+| AC-9 | `GET /api/sidecars` 等响应体绝不包含运行时 `PLUGIN_AUTH_TOKEN`；`open-panel` 路由完全服务端推导 URL，`panel_url` 优先且非 loopback 拒绝，不接受客户端任意 URL | Task 4 / IL-20261228-03 | 路由测试断言响应体无 token 子串、URL 优先级与拒绝用例 PASS | ✅ `TestSidecarRoutesListOmitsTokensAndPrivate` 断言响应无 token/私有密钥子串；`TestSidecarOpenPanelURLRules` 覆盖 `panel_url` 优先、非 loopback 409 拒绝、动态端口点击时最新值、`panel_port`、停用 409 与拒收客户端 `url` | ✅ 独立复验通过 |
+| AC-10 | 新路由在 `settings_parity_test.go` 登记，`TestEveryRouteIsNamedForTheCLI` 与 `internal/cli` 路由 parity 测试通过；`OnShutdown` 清理在 `handedOver` 提前返回之前执行 | Task 4 / IL-20261228-03 | V3/V5 命令 PASS + 代码行核对 | ✅ `TestEveryRouteIsNamedForTheCLI` 与 `internal/cli TestEveryRouteHasACommandOrIsNamed` PASS；`app.go` 中 `shutdownSidecars()` 位于 `stopServing()` 之后、`if handedOver.Load()` 之前 | ✅ 独立复验通过（路由 parity 守卫全过） |
+| AC-11 | `app.js` 与 core script 预算**未改常量且测试通过**，实测 `app.js` 增量 ≤400 B、core 增量 ≤600 B；界面逻辑全在懒加载 `sidecar.js` | Task 5 / IL-20261228-03 | V3 测试 PASS + node 预算计算脚本输出 | ✅ `TestCoreScriptBudget` PASS 且常量未改；`app.js` 与 core 实测增量均为 **+100 B**（远低于 400B/600B 上限），全部逻辑在懒加载 `sidecar.js` | ✅ 独立复验通过（验收方独立重算 +100 B / +100 B） |
+| AC-12 | 用户可见字符串全部走 `t()`，`zh`/`zh-TW`/`ja`/`de`/`ko` 五语言齐全；4 个无浏览器 GUI 守卫与 `internal/gui`/`internal/uilang` 测试通过 | Task 5 / IL-20261228-03 | V4/V8 命令退出码 0 | ⚠️ 部分：`i18n.js` 五语言键齐全（`i18n-keys`/`i18n-en-no-cjk` 全过），4 个无浏览器守卫与 `sidecar-unit` 19/19 通过，Chromium `sidecar-section` 4/4 通过；但 `go test ./internal/gui ./internal/uilang` 的 `internal/gui` 整包在本机因无 symlink 特权、沙箱误检本机 `zcode`、基线分配数红与窗口可见性测试超时未全绿（`internal/uilang` PASS）——详见 `IL-20261228-04` | ⚠️ 有条件通过（i18n/4 守卫/Chromium 全过；默认 GUI 整包环境受限；`need_config` 按钮问题列条件项 C4） |
+| AC-13 | `go vet` 三目标与 `go test -tags nogui ./...` 全量结果如实记录（未跑项明确写未跑原因，不冒充全绿）；最终 `git status` 干净、`D:\Program Files` 与 C 零改动 | Task 6 / IL-20261228-03 | V6/V7/V9 实测输出与独立验收复核 | ✅ 已如实运行并完整记录：V6 三目标 vet 全 exit 0；V7 全仓 `-tags nogui ./...` 真实跑完（非全绿，141 ok / 31 fail pkgs，点名本改动的 2 条 HTTP 守卫已修复并复验绿）；V8 超时与基线红已记录；未跑/未支持项（WebKit、B 真插件接管联调）明确标未运行。V9 红线文件与 C/B 零改动已核对 | ✅ 通过（附边界说明：V7 全量在 `6578983c3` 跑完，HTTP 守卫修复于 `701a2f0c9` 复验 exit 0，未冒称最终 HEAD 全量全绿） |
 
 
 ### 关于 V7/V8 非全绿的补充证据说明（执行方自证附注）
@@ -343,4 +343,23 @@
 
 ## 9. 验收记录（独立验收后由主会话回填）
 
-- 待本阶段实施完成并通过独立 `phase-acceptor` 验收后填写（验收日期、验收方角色、验收核对 HEAD SHA、四段报告要点、结论、关联 Issue-Log 处理结果）。
+### 第 1 轮独立验收（2026-12-28 13:49–13:56 Asia/Shanghai）
+
+- **验收方角色**：未参与实现的独立只读子代理 `phase-acceptor`（严格只读，未改任何文件/git 状态，未碰 C 或 `Program Files`）。
+- **验收日期 / 核对 HEAD**：2026-12-28 / `701a2f0c9e597aa1e9974a9efd56eec2b92474bf`（核对与代码末次提交 `bf58118d0` 之间仅隔纯 Markdown 提交 `701a2f0c9`，无代码差异；`main` 为 HEAD 祖先；验收前后 `git status --porcelain` 均为空，`go.mod`/`go.sum` 零 diff）。
+- **独立复跑命令与实测结果（均在其临时 HOME 沙箱、`-mod=readonly`、`GOPROXY=off` 下）**：
+  - `go test -mod=readonly -race ./internal/sidecarhost/ ./internal/sidecarbridge/ -count=1 -timeout=180s` → exit 0（墙钟 12.02s；`sidecarhost ok 8.039s`、`sidecarbridge ok 3.514s`）。
+  - `go test -mod=readonly -race -tags nogui ./internal/gui -run 'Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI' -count=1` → exit 0（`ok 2.453s`）；`internal/cli TestEveryRouteHasACommandOrIsNamed` → exit 0。
+  - 全仓守卫复跑全 exit 0：`netguard TestEveryDialAsksHold`、`redirect TestEveryClientHasARule`、`proc TestNoCommandBypassesProc`、`testenv TestEveryPackageStaysOffTheNetwork`、根包 `TestNoEagerPackageRegexps`/`TestGUIBindsNoServices`；补跑 `internal/uilang` → `ok 0.155s`。
+  - node 4 守卫 + `sidecar-unit` → 19/19 PASS（墙钟 48.95s）。
+  - Chromium `sidecar-section.test.cjs`：首次因验收脚本把 `LOCALAPPDATA` 也重定向到临时目录导致 Playwright 在临时目录找不到 `chrome.exe`（环境设置副作用，exit 1）；第二次保持 `PLAYWRIGHT_BROWSERS_PATH` 指向本机只读缓存 `C:\Users\ASUS\AppData\Local\ms-playwright` 后重跑 → **exit 0，4/4 PASS**（墙钟 9.05s）。此经验已写入下一阶段 Task 3 防重蹈。
+  - 只读核对 V7 日志摘要文件：确认 V7 全量跑时 `headCommit` 为 `6578983c3`（早于 HTTP 守卫修复 `08a82002f`），V7 中点名本改动的 2 条报错确为 `TestEveryDialAsksHold`（bridge.go:85）与 `TestEveryClientHasARule`（bridge.go:82），二者在最终验收 HEAD 已由验收方复验 exit 0。保护文件（`provider.go`/`migrate.go`/`core_budget_test.go`/`AGENTS.md`/`CLAUDE.md`/`LESSONS.md`/`.gitignore`/`go.mod`/`go.sum`）diff 全空；C 仓库 dirty 文件均为先前遗留且与 sidecar 无关（C diff 检索 sidecar 0 命中）。
+
+- **验收结论**：**有条件通过**。
+  - 理由：Sidecar MVP 主路径 AC-1～AC-11 与全部红线在绑定 HEAD 上经独立复跑实证通过；V7/V8 非全绿属本机 Windows 权限/桌面会话/基线分配数等环境约束（基线 worktree 已复现且单列 `IL-20261228-04`），与本阶段代码无因果关系。
+  - 不判直接「通过」原因：代码审查发现 4 个真实但非 MVP 主路径阻塞的缺陷 **C1–C4**（C1 `persistSetting` 写盘失败漏解 `cfgMu` 致死锁风险；C2 `Start` 锁外读 `it.m`/`it.forceKind` 与 3s `Rescan` 数据竞争；C3 同目录重复 `SetDir` 误停运行实例；C4 `need_config` 行显示「启动」而非「停止」按钮）。
+
+- **关联 Issue-Log 处理结果**：
+  - `IL-20261228-03`：**保持未关闭**，状态由 `待验收` 同步改回 `进行中` 跟踪 C1–C4；C1–C4 原文已完整写入下一阶段计划 `2026-12-28-phase-sidecar-carryover-fixes.md` 的「阶段开头：上阶段遗留」小节，待修复并独立复验通过后关闭本 IL。
+  - `IL-20261228-04`：保持 **`待处理`** 并留在 `OPEN.md`（由用户另行决定是否处理环境/基线测试问题）。
+  - 遗留边界项解耦说明：V7/V8 环境非全绿归 `IL-20261228-04`；代码缺陷条件项 C1–C4 归 `IL-20261228-03` 下一阶段清理。

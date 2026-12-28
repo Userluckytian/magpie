@@ -18,4 +18,5 @@ YYYY-MM-DD-phase-<slug>.md
 
 | 日期 | 计划文件 | 关联 IL | 状态 |
 |------|----------|---------|------|
-| 2026-12-28 | [2026-12-28-phase-sidecar-host-mvp.md](2026-12-28-phase-sidecar-host-mvp.md) | `IL-20261228-03` | 待验收（代码与自证完成，待独立 phase-acceptor 验收） |
+| 2026-12-28 | [2026-12-28-phase-sidecar-carryover-fixes.md](2026-12-28-phase-sidecar-carryover-fixes.md) | `IL-20261228-03`（遗留 C1–C4 关联 `IL-20261228-04`） | 草稿（待用户确认实施） |
+| 2026-12-28 | [2026-12-28-phase-sidecar-host-mvp.md](2026-12-28-phase-sidecar-host-mvp.md) | `IL-20261228-03` | 有条件通过（C1–C4 遗留转入下一阶段清理） |
