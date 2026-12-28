@@ -9,7 +9,7 @@
 - **关联 Issue-Log**：[`IL-20261228-08`](../../issue-log/2026-12-28.md#il-20261228-08)（跨阶段主条目；阶段 1 已 `已通过` 闭环，本阶段为该条目最后一个阶段，全部验收通过后方可关闭并移出 `OPEN.md`）。关联已关闭 `IL-20261228-03`；`IL-20261228-04` 保持独立 `待处理`。
 - **运行模式**：交互式（本计划经用户确认后再进入实施；实施后独立 `phase-acceptor` 验收）
 - **审查档位**：标准（业务代码改动：先红后绿测试 + 临时 HOME 沙箱自证 + 独立 `phase-acceptor` 验收）
-- **计划状态**：未通过（第 1 轮独立复验 AC-B6 突破 i18n 5 语言红线：2 个新键仅 zh 有译文；另列 N1–N4 非阻塞改进项，现进入修复并待第 2 轮独立复验）
+- **计划状态**：待验收（第 1 轮独立复验 AC-B6 未通过后，C1 与 N1–N4 已在 ``229a4f781`` 修复并通过行为红→绿自证；待第 2 轮独立复验）
 - **创建日期**：2026-12-28 16:38 (Asia/Shanghai)
 
 ## 1. 阶段开头：上阶段遗留（硬性小节）
@@ -113,12 +113,12 @@
 
 | 编号 | 验收标准（可观察、可复验） | 关联 Task / IL | 验证方式（命令或检查点） | 自证结果 | 独立验收结果 |
 |------|----------------------------|----------------|--------------------------|----------|--------------|
-| AC-B1 | 新桥接源 `Name` 无 ` (Sidecar)` 后缀（直接用插件名）；旧默认名 `X (Sidecar)` 自动更新为插件名而用户手动改名不被覆盖 | Task 1 / IL-08 | V2 中新命名测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
-| AC-B2 | `/api/providers` 给 bridge-owned 源行带 `sidecar:true` 与 `sidecarId`，非 bridge 源不带；未用 Sidecar 时请求不触发单例控制器初始化 | Task 1 / IL-08 | V3 中 Go 测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
-| AC-B3 | 后端保存兜底：对 bridge-owned 源伪造提交 `Chat`/`Key` 被忽略（保留原连接值），而合法 `Models`/`Proxy` 等修改保存生效；普通自定义源修改 URL/Key 不受影响 | Task 1 / IL-08 | V3 中 Go 保存测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
-| AC-B4 | 前端编辑器对 bridge-owned 源将实际可见的 URL 与 Key 输入框设为 `readOnly` 并显示托管说明（普通源编辑器可正常编辑）；模型/代理等用户可编辑项保存正常 | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
-| AC-B5 | 未桥接出模型源的停止行不显示可点的「查看供应商」空跳按钮；从编辑器点击「管理所属插件」可切回「插件 → 已安装」找到对应卡片、自动展开折叠分组、滚入视口并加 `.sc-flash` 高亮（找不到卡片安全降级不报错） | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
-| AC-B6 | `TestCoreScriptBudget` 通过且预算常量零改动，`app.js` 代码增量在预算余量内；新 i18n 键 5 语言齐全无重名、Go/JS 守卫过；不动 `Provider` 字段、`movers`/`retiredBuiltins`、`go.mod`、`.gitignore`，不启动真实插件 | Task 1 & 2 / IL-08 | V3、V5、V6、V9 + `git diff` | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
+| AC-B1 | 新桥接源 `Name` 无 ` (Sidecar)` 后缀（直接用插件名）；旧默认名 `X (Sidecar)` 自动更新为插件名而用户手动改名不被覆盖 | Task 1 / IL-08 | V2 中新命名测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
+| AC-B2 | `/api/providers` 给 bridge-owned 源行带 `sidecar:true` 与 `sidecarId`，非 bridge 源不带；未用 Sidecar 时请求不触发单例控制器初始化 | Task 1 / IL-08 | V3 中 Go 测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
+| AC-B3 | 后端保存兜底：对 bridge-owned 源伪造提交 `Chat`/`Key` 被忽略（保留原连接值），而合法 `Models`/`Proxy` 等修改保存生效；普通自定义源修改 URL/Key 不受影响 | Task 1 / IL-08 | V3 中 Go 保存测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
+| AC-B4 | 前端编辑器对 bridge-owned 源将实际可见的 URL 与 Key 输入框设为 `readOnly` 并显示托管说明（普通源编辑器可正常编辑）；模型/代理等用户可编辑项保存正常 | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
+| AC-B5 | 未桥接出模型源的停止行不显示可点的「查看供应商」空跳按钮；从编辑器点击「管理所属插件」可切回「插件 → 已安装」找到对应卡片、自动展开折叠分组、滚入视口并加 `.sc-flash` 高亮（找不到卡片安全降级不报错） | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
+| AC-B6 | `TestCoreScriptBudget` 通过且预算常量零改动，`app.js` 代码增量在预算余量内；新 i18n 键 5 语言齐全无重名、Go/JS 守卫过；不动 `Provider` 字段、`movers`/`retiredBuiltins`、`go.mod`、`.gitignore`，不启动真实插件 | Task 1 & 2 / IL-08 | V3、V5、V6、V9 + `git diff` | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
 
 ## 7. 风险与降级方案
 
@@ -164,3 +164,14 @@
   - `i18n.js` diff 仅 +2 行（line 12–13）位于 `zh` 块；按语言块扫描 `zh` 各 1 次、`zh-TW`/`ja`/`de`/`ko` 均为 **0** 次（既有 `Exposed models` 为 5 次）。现有 `i18n-keys.test.cjs` 设计上不强制核心键五语言齐全（核心 i18n 允许回退英文），因此全绿未能拦截。
   - 其余独立复跑均绿：V1 `gofmt` 空；Windows/Linux vet exit 0；V2 两包 `-race`（4.512s/9.061s）；V3 GUI `-race`（3.355s，另补充定向 3.661s）；V4 CLI parity（0.325s）；Go 翻译定向（3.183s）与 `uilang`（0.170s）；V6 Node **22/22**；V7 **7/7**；V8 编辑器锁定 **3/3** 与相邻基线 **24/24**。
   - AC-B1～B6 独立判定：AC-B2 ✅；AC-B1 ⚠️（`strings.HasSuffix` 可能误覆盖以 `" (Sidecar)"` 结尾的用户自定义名 N1）；AC-B3 ✅ 但指出伪造 key 时 `KeyProtocol/KeyName` 未连带恢复的低危不一致 N2；AC-B4 ✅（非阻塞提示折叠面板附加 URL 与 BaseAPI 切换细节）；AC-B5 ⚠️ 主行为过但未检查 `window.show` 返回 `false`（草稿取消离开）N3；AC-B6 ❌（C1 i18n 缺 4 语言）+ N4 文档/测试断言清理。另指出 `ddb9c30bf` 红测证据为编译错误，不符合 `code-standards.md`「compile error doesn't count」，本次修复改用真实行为断言 FAIL；commit `5693a136e` body 写 `x5 locales` 与 diff 不符，留此更正不篡改历史。
+### 第 1 轮「不通过」修复闭环与复验前自证（代码修复 commit `229a4f781d2ffdda32fc6bf0c2f6845a4ec43d1d`）
+
+- **C1（阻塞项）**：在 `zh-TW`/`ja`/`de`/`ko` 四个语言对象补齐 `Manage sidecar plugin` 与 `Connection managed by Sidecar plugin` 各 1 条（`zh` 原本已有）；新增永久回归单测 `all Sidecar i18n keys exist in each of the 5 core language dictionaries`（通过官方 `strings.cjs` 解析核心 `i18n.js` 的五个语言字典，逐一断言 7 个 Sidecar 专属键在 `zh`/`zh-TW`/`ja`/`de`/`ko` 中均为非空字符串，未来缺语言会直接行为 FAIL，不再依赖只查重名的守卫）。
+  - 行为红：修前 `AssertionError: zh-TW is missing Sidecar translation key: Manage sidecar plugin`（exit 1）。
+  - 绿：修后该单测及 `i18n-keys`/`i18n-en-no-cjk` 全过。
+- **N1**：`bridge.go` 由 `strings.HasSuffix` 改为 `isLegacyBridgeName` 精确匹配默认名（`bridgeDisplayName(snap)+" (Sidecar)"` 或 `snap.ID+" (Sidecar)"`）。行为红：`user custom name ending in (Sidecar) must not be overwritten, got "Hermes Pool"` → 修后 PASS（`Custom Label (Sidecar)` 保留）。
+- **N2**：`providers.go` 保存兜底连带恢复 `KeyName/KeyProtocol/KeyWeight/KeyWeightTenths/KeyPlan` 与 `BaseAPI`（非空时）。行为红：`KeyName:evil-name KeyProtocol:anthropic BaseAPI: ` FAIL → 修后 PASS。
+- **N3**：`jumpToSidecarPlugin` 判 `const shown = await window.show("plugins"); if (shown === false) return false;`。行为红：修前未返回而是进入 DOM `paint` 抛 `CSS is not defined` → 修后 `r === false` 且 `domTouched === false` PASS。
+- **N4**：`sidecar-plugins.md` 同步 `providerExists` 条件与字段说明、`bridgeDisplayName` 准确措辞、Key 元数据/BaseAPI 保护与 `show` 取消分支说明；`sidecar-editor-lock.test.cjs` 改为直接断言可见 `input.base-url` 与 `input[type="password"]` 的 `readOnly`（普通源两者均可编辑对照）。浏览器 10/10 PASS（含新断言）。
+- **复验前自证实测**（临时 HOME 沙箱，`GOPROXY=off`，`-mod=readonly`）：node 单测+i18n/nav 守卫 **24/24 PASS**（52.3s）；浏览器 `sidecar-section`+`sidecar-editor-lock` **10/10 PASS**（41.6s）；`sidecarbridge` 全包 `-race` ok（14.88s）；GUI Sidecar/预算/路由 `-race` ok（3.718s）；Go 翻译定向 ok（3.118s）；Windows `go vet` 与 Linux `go vet` 均 exit 0；提交后于 `229a4f781` 再单跑五语言字典测试 exit 0。
+- **审计备注**：commit `5693a136e` body 中 `x5 locales` 描述有误，已在 `dba32715f` 日志更正且未篡改历史；`ddb9c30bf` 早先红记录为编译错误不符合 `code-standards` 第 1 条，本次修复全部补做了真实行为断言红→绿。用户明确不做真实插件启动实测，本阶段仍未启动任何真实插件。
