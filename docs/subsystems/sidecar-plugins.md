@@ -218,7 +218,8 @@ cross-site fetches) and `appPageOnly` (window name header plus
 `Manifest.PanelBaseURL` in priority order:
 
 1. `provider_private_configs.panel_url` if non-empty — must be a valid
-   `http` loopback URL (`127.0.0.1`, `localhost`, `::1`) with a valid port,
+   `http` loopback URL (`127.0.0.1`, `localhost`, `::1`) with an explicit port
+   (1..65535, implicit default 80 is not accepted),
    no userinfo and no unsafe characters. If present but invalid or
    non-loopback it returns `""` (no silent fallback to a different port).
    For `sidecar-launcher` plugins this points straight at `panel_url`

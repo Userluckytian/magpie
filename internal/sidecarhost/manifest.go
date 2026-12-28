@@ -123,16 +123,13 @@ func normalizeLoopbackRoot(raw string) string {
 	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
 		return ""
 	}
-	if ps := u.Port(); ps != "" {
-		p, err := strconv.Atoi(ps)
-		if err != nil || p < 1 || p > 65535 {
-			return ""
-		}
-	} else {
-		// explicit http default port 80 is valid on loopback, though unusual
-		if u.Host == "" {
-			return ""
-		}
+	ps := u.Port()
+	if ps == "" {
+		return "" // panel/loopback URLs must carry an explicit port (1..65535)
+	}
+	p, err := strconv.Atoi(ps)
+	if err != nil || p < 1 || p > 65535 {
+		return ""
 	}
 	if u.Path == "" {
 		u.Path = "/"
@@ -185,6 +182,13 @@ func PrivatePorts(m Manifest) []int {
 		}
 	}
 	add(m.Private["panel_port"])
+	if raw, ok := m.Private["panel_url"].(string); ok && strings.TrimSpace(raw) != "" {
+		if norm := normalizeLoopbackRoot(raw); norm != "" {
+			if u, err := url.Parse(norm); err == nil {
+				add(u.Port())
+			}
+		}
+	}
 	switch list := m.Private["require_ports"].(type) {
 	case []any:
 		for _, v := range list {

@@ -80,6 +80,29 @@ func TestLoadManifestExposeAllFalseAndPanelURL(t *testing.T) {
 	}
 }
 
+func TestPrivatePortsIncludesPanelURLPort(t *testing.T) {
+	m := Manifest{Private: map[string]any{
+		"panel_port":    float64(11455),
+		"panel_url":     "http://127.0.0.1:28000/",
+		"require_ports": []any{float64(28001), float64(11455)},
+	}}
+	if got, want := PrivatePorts(m), []int{11455, 28000, 28001}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("PrivatePorts with panel_url = %v, want %v", got, want)
+	}
+	// non-loopback panel_url port must not be treated as a local precheck port
+	m2 := Manifest{Private: map[string]any{"panel_url": "http://192.168.1.50:28000/"}}
+	if got := PrivatePorts(m2); len(got) != 0 {
+		t.Fatalf("non-loopback panel_url must not contribute local port: %v", got)
+	}
+}
+
+func TestPanelURLWithoutExplicitPortRejected(t *testing.T) {
+	m := Manifest{Private: map[string]any{"panel_url": "http://127.0.0.1/"}}
+	if got := m.PanelBaseURL(""); got != "" {
+		t.Fatalf("panel_url without explicit port must be rejected (port 1..65535 explicit), got %q", got)
+	}
+}
+
 func TestPanelBaseURLRules(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
