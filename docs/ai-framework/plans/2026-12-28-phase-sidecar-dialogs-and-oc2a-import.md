@@ -110,10 +110,10 @@
 |---|------|-------------|----------------------|
 | V1 | `gofmt -l`（本阶段改动 Go 文件） | 无输出 | 通过：4 个 Go 文件无输出 |
 | V2 | Sandbox `go test -mod=readonly -tags nogui -race ./internal/provider -run 'Import|OpenCode2API' -count=1 -timeout=180s` | 新导入源解析/映射/多 key/禁用标记/不写源文件全过 | 通过：`ok github.com/yetone/magpie/internal/provider 12.848s` |
-| V3 | Sandbox `go test -mod=readonly -tags nogui -race ./internal/gui -run 'Import|Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI' -count=1 -timeout=240s` | GUI 导入、Sidecar、预算与路由守卫全过 | 通过：`ok github.com/yetone/magpie/internal/gui 18.291s` |
+| V3 | Sandbox `go test -mod=readonly -tags nogui -race ./internal/gui -run 'Import|OpenCode2API|Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI' -count=1 -timeout=240s` | GUI 导入、Sidecar、预算与路由守卫全过 | 通过：`ok github.com/yetone/magpie/internal/gui 16.747s`（原命令 `-run` 漏掉 `TestOpenCode2APIWaitsForPickerAndMasksKeys`，已由验收方单独补跑 PASS，并将模式补入 `OpenCode2API` 后复跑通过） |
 | V4 | Sandbox `go test -mod=readonly ./internal/cli -run 'TestEveryRouteHasACommandOrIsNamed' -count=1 -timeout=60s` | CLI parity 守卫全过 | 通过：`ok github.com/yetone/magpie/internal/cli 1.229s`（同时带 `-tags nogui` 跑 `TestEveryRouteHasACommandOrIsNamed|TestEveryRouteIsNamedForTheCLI`） |
 | V5 | `node --test internal/gui/tests/sidecar-unit.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs` | 纯逻辑与 i18n/nav 守卫全过 | 通过：24/24 pass（62.8s） |
-| V6 | `node --test --test-name-pattern=chromium internal/gui/tests/sidecar-section.test.cjs`（`NODE_PATH` + `PLAYWRIGHT_CHANNEL=msedge`） | 弹窗结构、滚动、保存/取消/Esc、取消勾选/搜索/通配符、4s 轮询不丢草稿、只读配置全过 | 通过：7/7 pass（54.2s）；另运行新增 `import-opencode2api.test.cjs` 10/10 pass（5 语言 × 2 宽度） |
+| V6 | `node --test --test-name-pattern=chromium internal/gui/tests/sidecar-section.test.cjs`（`NODE_PATH` + `PLAYWRIGHT_CHANNEL=msedge`） | 弹窗结构、滚动、保存/取消/Esc、取消勾选/搜索/通配符、4s 轮询不丢草稿、只读配置全过 | 通过：7/7 pass（55.9s；含标题、编辑弹窗 Esc/遮罩/4s 轮询保草稿断言）；另运行新增 `import-opencode2api.test.cjs` 12/12 pass（6 语言 en/zh/zh-TW/ja/de/ko × 2 宽度） |
 | V7 | `GOOS=linux CGO_ENABLED=0 go vet -mod=readonly -tags nogui ./internal/gui ./internal/provider` | 跨平台 vet 通过 | 通过：无输出 |
 | V8 | `git diff --check` + `git diff --stat` 红线核对 | 无空白错误；`provider.go`、`app.js`、`index.html`、预算常量、`go.mod/go.sum` 零改动 | 通过：`git status --porcelain` 为空、`git diff --check` 无输出、红线文件均 unchanged、工作区干净 |
 
@@ -124,9 +124,9 @@
 | 编号 | 验收标准（可观察、可复验） | 关联 Task / IL | 验证方式（命令或检查点） | 自证结果 | 独立验收结果 |
 |------|----------------------------|----------------|--------------------------|----------|--------------|
 | AC-1 | 插件→已安装点击【暴露模型】弹出居中 dialog（`role="dialog"`、`aria-modal="true"`、标题含插件名/暴露模型、右上角关闭），卡片内不再内联展示暴露面板；模型清单在独立滚动区（高度大于原 220px 且不溢出弹窗），搜索/全选/全不选/恢复默认/通配符/保存 payload 与旧行为一致 | Task 1 / IL-09 | V6 浏览器断言 | 通过：`1e295991c`，V6 7/7 pass | |
-| AC-2 | 点击【编辑】弹出居中 dialog（标题含插件名与 `provider_private_configs`），JSON 编辑区可编辑/`configEditable=false` 只读禁用保存并提示；保存/取消/错误显示等价现状；Esc 关闭、遮罩点击不关闭、4s 轮询不销毁打开弹窗与草稿 | Task 1 / IL-09 | V6 浏览器断言 | 通过：`1e295991c`，V6 7/7 pass | |
+| AC-2 | 点击【编辑】弹出居中 dialog（标题含插件名与 `provider_private_configs`），JSON 编辑区可编辑/`configEditable=false` 只读禁用保存并提示；保存/取消/错误显示等价现状；Esc 关闭、遮罩点击不关闭、4s 轮询不销毁打开弹窗与草稿 | Task 1 / IL-09 | V6 浏览器断言 | 通过：`1e295991c`，V6 7/7 pass（标题、只读/可写、保存/关闭、Esc/遮罩、4s 轮询保草稿均覆盖；验收补充项 C4 已在清零提交补齐） | |
 | AC-3 | `ImportSources()` 出现 `opencode2api` 源（`asked=true` 不参与 discovery），读取 `%APPDATA%\opencode2api-manager\config.json` 的 `custom` 条目并按映射表生成 magpie Provider（协议 URL/BaseAPI、多 Key、Models、Routing、Proxy、Off）；缺失文件 `Found=false` 不报错；未知协议可读 Skip | Task 2 / IL-10 | V2 Go 测试 | 通过：`10bb18ce0`，V2 `ok`（12.848s） | |
-| AC-4 | `/api/importapps` 输出中 `opencode2api` 条目密钥已掩码/清空；POST 导入时服务端按 Ref 重读配置；测试过程中源文件字节未变；导入弹窗 tab 显示图标且可正常勾选导入 | Task 2 / IL-10 | V2/V3 Go 测试 + V6（若加页面断言） | 通过：V2/V3 `ok`；`import-opencode2api.test.cjs` 10/10 pass（图标/勾选/off 未勾选/跳过禁用/picks） | |
+| AC-4 | `/api/importapps` 输出中 `opencode2api` 条目密钥已掩码/清空；POST 导入时服务端按 Ref 重读配置；测试过程中源文件字节未变；导入弹窗 tab 显示图标且可正常勾选导入 | Task 2 / IL-10 | V2/V3 Go 测试 + V6（若加页面断言） | 通过：V2/V3 `ok`；`import-opencode2api.test.cjs` 12/12 pass（6 语言 × 2 宽度，图标/勾选/off 未勾选/跳过禁用/picks） | |
 | AC-5 | 两侧既有测试不回归：`sidecar-unit`/i18n/nav 守卫、`sidecar-section` 全部旧行为、预算/路由守卫、CLI parity 全过；「供应商→Sidecar 插件」区域无 diff；`app.js`/`index.html`/`provider.go`/预算常量/`go.mod`/`.gitignore` 无改动；相关文档同步 | Task 1+2 | V1–V8 | 通过：V1–V8 全过，红线文件零改动，文档已同步 | |
 
 ## 7. 风险与降级方案

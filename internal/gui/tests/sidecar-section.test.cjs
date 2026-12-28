@@ -203,19 +203,29 @@ test("chromium: Sidecar group mounts on Installed plugins page and globe/actions
       assert.equal(await edDialog.isVisible(), true, "editor dialog visible");
       assert.equal(await edDialog.getAttribute("role"), "dialog", "editor is a dialog");
       assert.equal(await edDialog.getAttribute("aria-modal"), "true", "editor dialog is modal");
+      assert.equal((await edDialog.locator(".sc-ed-title").textContent()).trim(), "Hermes · provider_private_configs", "editor dialog title names the plugin and the private config");
       assert.equal(await page.locator("#sidecarInstalledHost .sc-editor").count(), 0, "card no longer holds an inline editor");
       assert.equal(await edDialog.locator(".sc-json").evaluate((el) => el.readOnly), true, "readonly provider.json editor is readOnly");
       assert.equal(await edDialog.locator(".sc-ed-save").isDisabled(), true, "readonly provider.json Save disabled");
       await edDialog.locator(".sc-ed-close").click();
       await page.locator(".sc-modal").waitFor({ state: "detached" });
 
-      // Writable row Edit allows editing in the same dialog
+      // Writable row Edit allows editing in the same dialog; a background
+      // poll keeps the dialog and draft, the backdrop does not close it and
+      // Escape does.
       const offCard = page.locator('#sidecarInstalledHost .sc-row[data-id="off-p"]');
       await offCard.locator("button", { hasText: editLabel }).click();
       await edDialog.waitFor();
+      assert.equal((await edDialog.locator(".sc-ed-title").textContent()).trim(), "Off Pool · provider_private_configs", "writable editor dialog title names the plugin");
       assert.equal(await edDialog.locator(".sc-json").evaluate((el) => el.readOnly), false, "writable config editable");
       assert.equal(await edDialog.locator(".sc-ed-save").isDisabled(), false, "writable Save enabled");
-      await edDialog.locator(".sc-ed-close").click();
+      await edDialog.locator(".sc-json").fill('{"panel":"draft"}');
+      await page.waitForTimeout(4200);
+      assert.equal(await edDialog.isVisible(), true, "poll kept the editor dialog open");
+      assert.equal(await edDialog.locator(".sc-json").inputValue(), '{"panel":"draft"}', "poll kept the editor draft");
+      await page.mouse.click(5, 5);
+      assert.equal(await edDialog.isVisible(), true, "clicking the backdrop must not close the editor dialog");
+      await page.keyboard.press("Escape");
       await page.locator(".sc-modal").waitFor({ state: "detached" });
 
       // View provider jumps to Providers page and highlights sp-hermes row
@@ -295,6 +305,7 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   assert.equal(await panel.isVisible(), true);
   assert.equal(await panel.getAttribute("role"), "dialog", "exposure picker is a dialog");
   assert.equal(await panel.getAttribute("aria-modal"), "true", "exposure dialog is modal");
+  assert.equal((await panel.locator(".sc-exp-title").textContent()).trim(), "Hermes · " + await page.evaluate(() => t("Exposed models")), "exposure dialog title names the plugin and the panel");
   assert.equal(await page.locator("#sidecarInstalledHost .sc-exp-panel").count(), 0, "card no longer holds an inline exposure panel");
   const listMaxH = await panel.locator(".sc-exp-items").evaluate((el) => parseFloat(getComputedStyle(el).maxHeight));
   assert(listMaxH > 220, "exposure list scrolling area is taller than the old 220px cap, got " + listMaxH);

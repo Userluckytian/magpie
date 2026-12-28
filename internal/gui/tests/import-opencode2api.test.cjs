@@ -9,7 +9,7 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 const assets = process.env.ASSET_DIR || path.resolve(__dirname, "../assets");
 const engines = process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"];
-const langs = ["en", "zh", "zh-TW", "ja", "de"];
+const langs = ["en", "zh", "zh-TW", "ja", "de", "ko"];
 const browserOpts = () => (process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : { channel: "chromium" });
 
 const sources = () => [{
