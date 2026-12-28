@@ -18,7 +18,7 @@ YYYY-MM-DD-phase-<slug>.md
 
 | 日期 | 计划文件 | 关联 IL | 状态 |
 |------|----------|---------|------|
-| 2026-12-28 | [2026-12-28-phase-sidecar-dialogs-and-oc2a-import.md](2026-12-28-phase-sidecar-dialogs-and-oc2a-import.md) | `IL-20261228-09`、`IL-20261228-10` | 草稿（待用户确认） |
+| 2026-12-28 | [2026-12-28-phase-sidecar-dialogs-and-oc2a-import.md](2026-12-28-phase-sidecar-dialogs-and-oc2a-import.md) | `IL-20261228-09`、`IL-20261228-10` | 实施中（计划已确认） |
 | 2026-12-28 | [2026-12-28-phase-sidecar-provider-row-integration.md](2026-12-28-phase-sidecar-provider-row-integration.md) | `IL-20261228-08` | 已通过（第 2 轮有条件通过后 F1 已清零，IL-20261228-08 已关闭） |
 | 2026-12-28 | [2026-12-28-phase-sidecar-ui-and-model-exposure.md](2026-12-28-phase-sidecar-ui-and-model-exposure.md) | `IL-20261228-08` | 已通过（第 1 轮有条件通过后 N1–N4 已闭环；后续阶段 2 亦已通过） |
 | 2026-12-28 | [2026-12-28-phase-sidecar-carryover-fixes.md](2026-12-28-phase-sidecar-carryover-fixes.md) | `IL-20261228-03`（遗留 C1–C4 关联 `IL-20261228-04`） | 已通过（独立复验通过，上阶段条件项已全部闭环） |
