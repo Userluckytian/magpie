@@ -57,6 +57,7 @@
   - `/api/providers` 响应中属于 bridge-owned 的 provider 行 JSON 新增字段（普通行不输出或为零值，前端判真值即可）：`"sidecar": true` 与 `"sidecarId": "<插件 id>"`（DTO 是 `map[string]any` 还是 struct 由执行方只读核对 `providers.go` 2721 行附近 `/api/providers` 输出构造方式后选择最小 diff 方式）。
   - 编辑器保存兜底：在 `providers.go` `case "save":` 内当 `old != nil` 且 `old.ID` 属于 bridge-owned 映射时，`in.Chat = old.Chat; in.Responses = old.Responses; in.Anthropic = old.Anthropic; in.Gemini = old.Gemini; in.Key = old.Key; in.Headers = old.Headers`（具体连接凭据清单以现有保存代码会写的凭据字段核对后定，确保 URL/密钥类不可被改；模型、Proxy、Routing、Fallback 等非连接字段照常保存）。非 bridge-owned 源（含同名用户自建源、普通自定义源）行为一字不差。
   - 桥接默认命名：`Provider.Name` 新建时为 `snap.Name`（`snap.Name` 为空时回退 `snap.ID`）；已存在行仅当其 `p.Name` 等于旧格式默认 `baseName + " (Sidecar)"` 时更新为新 `snap.Name`（含旧默认名匹配），用户自定义过的名称不动。已有测试若断言旧 `(Sidecar)` 后缀需同步更新并先跑出红。
+  - 卡片 `查看供应商 →` 显隐规则（实机发现补强）：阶段 1 停止行也带 `providerId`（桥接在停止分支保留了 `ProviderID`），导致未桥接出模型源的停止行也显示该按钮、点了空跳。阶段 2 将其改为「仅当目标桥接模型源行确实存在（后端在 `sidecarRow` 标明 `providerExists` 布尔或前端确认行存在）时才显示/可点」，未桥接时隐藏并引导先点「启动」。
   - 反向跳转导出函数：`sidecar.js` 导出 `jumpToSidecarPlugin(ev, sidecarId)`：在 `ev` 存在时调用 `window.scrollOnPurpose?.(ev, 3000)`；设置 `localStorage.setItem("magpie.pluginTab", "installed")`（若用户未手动改过插件页 tab 状态或直接用点击已安装 tab 方式）后 `await window.show("plugins")`，用 `MutationObserver` + 有界超时（3 s）在 `#sidecarInstalledHost` 内找 `.sc-row[data-id="<sidecarId>"]`，找到则滚入视口并加 `.sc-flash` 高亮（分组若被折叠则先展开分组并持久化展开），返回布尔值。`app.js` 编辑器按钮处理函数只写几行调 `import("./sidecar.js").then(m => m.jumpToSidecarPlugin(ev, id))`。
 
 ## 4. 功能 Task（有序、可测、可独立提交）
@@ -116,7 +117,7 @@
 | AC-B2 | `/api/providers` 给 bridge-owned 源行带 `sidecar:true` 与 `sidecarId`，非 bridge 源不带；未用 Sidecar 时请求不触发单例控制器初始化 | Task 1 / IL-08 | V3 中 Go 测试 | 未执行 | 待独立复验 |
 | AC-B3 | 后端保存兜底：对 bridge-owned 源伪造提交 `Chat`/`Key` 被忽略（保留原连接值），而合法 `Models`/`Proxy` 等修改保存生效；普通自定义源修改 URL/Key 不受影响 | Task 1 / IL-08 | V3 中 Go 保存测试 | 未执行 | 待独立复验 |
 | AC-B4 | 前端编辑器对 bridge-owned 源将实际可见的 URL 与 Key 输入框设为 `readOnly` 并显示托管说明（普通源编辑器可正常编辑）；模型/代理等用户可编辑项保存正常 | Task 2 / IL-08 | V8 浏览器测试 | 未执行 | 待独立复验 |
-| AC-B5 | 从编辑器点击「管理所属插件」可切回「插件 → 已安装」找到对应卡片、自动展开折叠分组、滚入视口并加 `.sc-flash` 高亮（找不到卡片安全降级不报错） | Task 2 / IL-08 | V8 浏览器测试 | 未执行 | 待独立复验 |
+| AC-B5 | 未桥接出模型源的停止行不显示可点的「查看供应商」空跳按钮；从编辑器点击「管理所属插件」可切回「插件 → 已安装」找到对应卡片、自动展开折叠分组、滚入视口并加 `.sc-flash` 高亮（找不到卡片安全降级不报错） | Task 2 / IL-08 | V8 浏览器测试 | 未执行 | 待独立复验 |
 | AC-B6 | `TestCoreScriptBudget` 通过且预算常量零改动，`app.js` 代码增量在预算余量内；新 i18n 键 5 语言齐全无重名、Go/JS 守卫过；不动 `Provider` 字段、`movers`/`retiredBuiltins`、`go.mod`、`.gitignore`，不启动真实插件 | Task 1 & 2 / IL-08 | V3、V5、V6、V9 + `git diff` | 未执行 | 待独立复验 |
 
 ## 7. 风险与降级方案
