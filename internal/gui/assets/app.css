@@ -7551,3 +7551,53 @@ html:not(.omarchy) body.linux .lib-subbar { background: var(--card-2); }
 
 /* a session's label, on its own page and in Usage's Sessions */
 .sm-label { display: inline-block; max-width: 160px; padding: 0 6px; border-radius: 4px; background: var(--pill); color: var(--fg-2); font-size: 10.5px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+
+/* Sidecar plugin dialogs (lazy sidecar.js): centered modal with fixed header
+   and footer, a scrolling body, and the same 722px / 86vh bounds as the
+   opencode2api modal the user asked to match. */
+.sc-modal {
+  position: fixed; inset: 0; z-index: 30;
+  display: flex; align-items: center; justify-content: center;
+  padding: max(28px, var(--top-h, 46px)) 24px;
+  background: rgba(0, 0, 0, .28);
+  -webkit-backdrop-filter: blur(8px) saturate(1.1);
+  backdrop-filter: blur(8px) saturate(1.1);
+}
+.win body:not(.web) .sc-modal { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.sc-modal .sc-dialog {
+  position: relative; z-index: 1;
+  width: min(722px, 100%); max-height: 86vh; min-width: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 14px; background: var(--card); color: var(--fg);
+  box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgba(0, 0, 0, .32), 0 2px 8px rgba(0, 0, 0, .12);
+}
+.sc-modal-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 20px; border-bottom: 1px solid var(--line-2);
+}
+.sc-modal-title {
+  min-width: 0; font-size: 15px; font-weight: calc(600 + var(--ui-shift, 0));
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sc-modal .sc-x {
+  flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer;
+}
+.sc-modal .sc-x:hover { background: var(--soft-bg, rgba(128, 128, 128, .14)); color: var(--fg); }
+.sc-modal-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 14px 20px; display: flex; flex-direction: column; gap: 8px;
+}
+.sc-modal-foot {
+  flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 12px 20px; border-top: 1px solid var(--line-2);
+}
+.sc-modal .sc-exp-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sc-modal .sc-exp-search { flex: 1; min-width: 140px; }
+.sc-modal .sc-exp-match { width: 100%; }
+.sc-modal .sc-exp-items {
+  max-height: min(52vh, 460px); overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px;
+}
+.sc-modal .sc-exp-item { cursor: pointer; }
+.sc-modal .sc-json { width: 100%; min-height: 240px; flex: 1 1 auto; resize: vertical; font-family: monospace; }

@@ -281,13 +281,21 @@ machine — cross-machine panel proxying is intentionally not part of MVP.
   `replaceKeeping` on every Installed branch (`!mine`, `!es.length`, error
   and normal), so npm kind/source filtering or redraws never detach it or
   lose directory input drafts. Row DOM is redrawn only when serialized list
-  JSON changes; single shared private-config editor (`.sc-editor`) and model
-  exposure panel (`.sc-exp-panel`) live outside `.sc-list` so row redraws and
-  the 4 s background poll never clobber open drafts. Group fold state is
-  persisted in `localStorage` under `magpie.sidecarGroupCollapsed`
-  (`groupCollapsedFromStored`: `"1"` = folded, default expanded). Group poll
-  uses one module-level interval (4 s) returning immediately when
-  `document.hidden` or `#sidecarInstalledHost` is disconnected.
+  JSON changes. The private-config editor (`.sc-editor`) and model exposure
+  picker (`.sc-exp-panel`) open as centered modal dialogs appended to
+  `document.body` (`div.sc-modal` carrying a `.sc-dialog` with `role="dialog"`
+  and `aria-modal="true"`), so the `.sc-list` redraws and 4 s background poll
+  never touch an open dialog or its draft. Dialogs follow the opencode2api
+  modal geometry (about 722 px wide, 86vh max height, fixed header/footer,
+  scrolling body; `.sc-exp-items` scrolls up to `min(52vh, 460px)`), close on
+  the X / Cancel / Save buttons or Escape, ignore backdrop clicks, and close
+  automatically when the Plugins view hides or the plugin leaves the list.
+  Their styles live in `app.css` (`.sc-modal*`; CSS is not part of the core
+  script budget). Group fold state is persisted in `localStorage` under
+  `magpie.sidecarGroupCollapsed` (`groupCollapsedFromStored`: `"1"` = folded,
+  default expanded). Group poll uses one module-level interval (4 s)
+  returning immediately when `document.hidden` or `#sidecarInstalledHost` is
+  disconnected.
 
 ## Model exposure layers and Installed card interactions
 
@@ -306,7 +314,7 @@ Three distinct model-filter layers must not be conflated:
 3. **User exposure picks in magpie** (`Provider.Models`, `NoModels`,
    `Match` via official `provider.SavePicks` normalization): stored in
    magpie's own config dir, preserved across sidecar token/port rotations by
-   `Bridge.Reconcile`, and editable from the card's `Exposed models` panel
+   `Bridge.Reconcile`, and editable from the card's `Exposed models` dialog
    through `POST /api/sidecar/models`. `SetModelExposure` runs under bridge
    `mu` (serialized with `Reconcile`) and clears conflicting
    `FreeOnly`/`BestInFamily`; empty `models` with empty `match` sets
@@ -319,7 +327,7 @@ Three distinct model-filter layers must not be conflated:
 Default exposure policy (user-confirmed 2026-12-28): **keep upstream whitelist
 full on first bridge** (initial `Provider.Models` = upstream `FilterModels`
 list, same as C); the card sub-line shows `Running · exposed/upstream` and the
-`Exposed models` panel lets the user narrow anytime (`Select all`,
+`Exposed models` dialog lets the user narrow anytime (`Select all`,
 `Select none`, `Restore plugin defaults`, case-insensitive search that keeps
 hidden selections, and glob/`re:` `Match` patterns separated by commas or
 spaces). Pure service rows never show an `Exposed models` button.
@@ -329,8 +337,8 @@ Compact card interactions: `Start`/`Stop` (`isActiveState` includes
 provider →` (only for `chat` rows with `providerId` AND `providerExists`: calls `window.show("providers")`
 and uses a 3 s `MutationObserver` watch to apply `.sc-flash` highlight onto the
 live `.row.provider[data-id=...]` node across Providers' multi-pass initial
-redraws), and `Edit` (`Details`/private config editor; when `configEditable`
-is false, textarea `readOnly` and Save disabled with the read-only notice).
+redraws), and `Edit` (private config dialog; when `configEditable` is false,
+textarea `readOnly` and Save disabled with the read-only notice).
 
 - GUI-visible strings use `t()` with keys in core `i18n.js` under `zh`,
   `zh-TW`, `ja`, `de` and `ko`. New keys are unique across both `i18n.js` and

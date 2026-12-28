@@ -85,6 +85,7 @@ let editingId = "";
 let pollerStarted = false;
 let expOpenId = "";
 let expDraft = null;
+let sidecarModal = null;
 
 function make(tag, cls, text) {
   const d = document.createElement(tag);
@@ -94,10 +95,11 @@ function make(tag, cls, text) {
 }
 
 function setMsg(root, text, isErr) {
-  const m = root.querySelector(".sc-msg");
+  const m = root && root.querySelector ? root.querySelector(".sc-msg") : null;
   if (!m) return;
   m.textContent = text || "";
   m.style.color = isErr ? "var(--danger, #c0392b)" : "";
+  m.style.display = text ? "" : "none";
 }
 
 export function errorTextKey(code) {
@@ -158,39 +160,67 @@ function applyGroupFold(card, collapsed) {
   if (arrow) arrow.style.transform = collapsed ? "" : "rotate(90deg)";
 }
 
-function buildExposurePanelShell(card) {
-  const panel = make("div", "sc-exp-panel");
-  panel.hidden = true;
-  panel.style.marginTop = "8px";
-  panel.style.padding = "10px";
-  panel.style.border = "1px solid var(--border, rgba(128,128,128,.28))";
-  panel.style.borderRadius = "8px";
+function closeSidecarModal() {
+  const m = sidecarModal;
+  sidecarModal = null;
+  editingId = "";
+  expOpenId = "";
+  expDraft = null;
+  if (!m) return;
+  if (m.keyHandler) document.removeEventListener("keydown", m.keyHandler, true);
+  if (m.viewObs) m.viewObs.disconnect();
+  if (m.el && m.el.parentNode) m.el.parentNode.removeChild(m.el);
+  const op = m.opener;
+  if (op && op.isConnected && typeof op.focus === "function") {
+    try { op.focus(); } catch {}
+  }
+}
 
-  const head = make("div", "sc-exp-head");
-  head.style.display = "flex";
-  head.style.alignItems = "center";
-  head.style.justifyContent = "space-between";
-  const title = make("span", "sc-exp-title", "");
-  title.style.fontWeight = "600";
-  const closeBtn = make("button", "text sc-exp-close", t("Close"));
+function showSidecarModal(modal, kind, id, opener) {
+  const m = { el: modal, kind, id, opener: opener || null };
+  m.keyHandler = (ev) => {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeSidecarModal();
+    }
+  };
+  document.addEventListener("keydown", m.keyHandler, true);
+  const host = document.getElementById("sidecarInstalledHost");
+  const view = host && host.closest ? host.closest(".view") : null;
+  if (view && typeof MutationObserver === "function") {
+    m.viewObs = new MutationObserver(() => { if (view.hidden) closeSidecarModal(); });
+    m.viewObs.observe(view, { attributes: true, attributeFilter: ["hidden", "style", "class"] });
+  }
+  sidecarModal = m;
+  document.body.append(modal);
+  return modal;
+}
+
+function buildExposureDialog(card, p) {
+  const modal = make("div", "sc-modal");
+  const panel = make("div", "sc-dialog sc-exp-panel");
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-labelledby", "sc-exp-title");
+
+  const head = make("div", "sc-modal-head sc-exp-head");
+  const title = make("span", "sc-modal-title sc-exp-title", (p.name || p.id) + " · " + t("Exposed models"));
+  title.id = "sc-exp-title";
+  const closeBtn = make("button", "sc-x sc-exp-close", "×");
   closeBtn.type = "button";
-  closeBtn.onclick = () => closeExposurePanel(card);
+  closeBtn.title = t("Close");
+  closeBtn.setAttribute("aria-label", t("Close"));
+  closeBtn.onclick = () => closeSidecarModal();
   head.append(title, closeBtn);
 
+  const body = make("div", "sc-modal-body");
   const summary = make("div", "sub sc-exp-summary", "");
-  summary.style.marginTop = "4px";
-
   const bar = make("div", "sc-exp-bar");
-  bar.style.display = "flex";
-  bar.style.flexWrap = "wrap";
-  bar.style.gap = "6px";
-  bar.style.alignItems = "center";
-  bar.style.marginTop = "6px";
   const search = make("input", "sc-exp-search");
   search.type = "text";
   search.placeholder = t("Search models");
-  search.style.flex = "1";
-  search.style.minWidth = "140px";
+  search.setAttribute("aria-label", t("Search models"));
   const allBtn = make("button", "text sc-exp-all", t("Select all"));
   allBtn.type = "button";
   const noneBtn = make("button", "text sc-exp-none", t("Select none"));
@@ -202,25 +232,22 @@ function buildExposurePanelShell(card) {
   const matchInput = make("input", "sc-exp-match");
   matchInput.type = "text";
   matchInput.placeholder = "gpt-*, claude-*";
-  matchInput.style.width = "100%";
-  matchInput.style.marginTop = "8px";
   matchInput.setAttribute("aria-label", t("Match models by pattern"));
   matchInput.title = t("Match models by pattern");
 
   const items = make("div", "sc-exp-items");
-  items.style.maxHeight = "220px";
-  items.style.overflowY = "auto";
-  items.style.marginTop = "8px";
+  const err = make("div", "sub sc-msg sc-exp-msg");
+  err.style.color = "var(--danger, #c0392b)";
+  body.append(summary, bar, matchInput, items, err);
 
-  const foot = make("div", "sc-exp-foot");
-  foot.style.display = "flex";
-  foot.style.gap = "8px";
-  foot.style.marginTop = "8px";
+  const foot = make("div", "sc-modal-foot sc-exp-foot");
   const saveBtn = make("button", "text primary sc-exp-save", t("Save"));
   saveBtn.type = "button";
   const cancelBtn = make("button", "text sc-exp-cancel", t("Cancel"));
   cancelBtn.type = "button";
   foot.append(saveBtn, cancelBtn);
+  panel.append(head, body, foot);
+  modal.append(panel);
 
   search.oninput = () => {
     if (!expDraft) return;
@@ -256,18 +283,16 @@ function buildExposurePanelShell(card) {
     saveBtn.disabled = true;
     try {
       await api("sidecar/models", payload);
-      closeExposurePanel(card);
+      closeSidecarModal();
       setMsg(card, "", false);
       await refreshSidecars(card, false);
-    } catch (err) {
-      setMsg(card, errorText(err), true);
+    } catch (errSave) {
+      setMsg(panel, errorText(errSave), true);
       saveBtn.disabled = false;
     }
   };
-  cancelBtn.onclick = () => closeExposurePanel(card);
-
-  panel.append(head, summary, bar, matchInput, items, foot);
-  return panel;
+  cancelBtn.onclick = () => closeSidecarModal();
+  return modal;
 }
 
 function renderExposureItems(panel) {
@@ -299,36 +324,21 @@ function renderExposureItems(panel) {
   if (sum) sum.textContent = expDraft.selected.size + "/" + expDraft.avail.length;
 }
 
-function toggleExposurePanel(card, p) {
-  const panel = card.querySelector(".sc-exp-panel");
-  if (expOpenId === p.id && !panel.hidden) {
-    closeExposurePanel(card);
-    return;
-  }
+function toggleExposurePanel(card, p, opener) {
+  if (sidecarModal && sidecarModal.kind === "exposure" && sidecarModal.id === p.id) return;
+  closeSidecarModal();
   const avail = Array.isArray(p.models) ? p.models.slice() : [];
   const shown = Array.isArray(p.exposedModels) ? p.exposedModels : avail;
   const sel = p.exposedNoModels ? [] : shown.filter((m) => avail.includes(m));
   expOpenId = p.id;
   expDraft = { id: p.id, avail, selected: new Set(sel), matchText: Array.isArray(p.exposedMatch) ? p.exposedMatch.join(", ") : "", search: "" };
-  panel.querySelector(".sc-exp-title").textContent = (p.name || p.id) + " · " + t("Exposed models");
-  panel.querySelector(".sc-exp-search").placeholder = t("Search models");
-  panel.querySelector(".sc-exp-search").value = "";
-  panel.querySelector(".sc-exp-all").textContent = t("Select all");
-  panel.querySelector(".sc-exp-none").textContent = t("Select none");
-  panel.querySelector(".sc-exp-reset").textContent = t("Restore plugin defaults");
+  const modal = buildExposureDialog(card, p);
+  const panel = modal.querySelector(".sc-exp-panel");
   panel.querySelector(".sc-exp-match").value = expDraft.matchText;
-  panel.querySelector(".sc-exp-save").textContent = t("Save");
-  panel.querySelector(".sc-exp-save").disabled = false;
-  panel.querySelector(".sc-exp-cancel").textContent = t("Cancel");
-  panel.hidden = false;
+  showSidecarModal(modal, "exposure", p.id, opener);
   renderExposureItems(panel);
-}
-
-function closeExposurePanel(card) {
-  expOpenId = "";
-  expDraft = null;
-  const panel = card && card.querySelector(".sc-exp-panel");
-  if (panel) panel.hidden = true;
+  const search = panel.querySelector(".sc-exp-search");
+  if (search) search.focus();
 }
 
 function buildSkeleton(host) {
@@ -395,9 +405,7 @@ function buildSkeleton(host) {
     try {
       await api("sidecar/dir", { dir: input.value.trim() });
       input.dataset.dirty = "";
-      editingId = "";
-      closeExposurePanel(card);
-      card.querySelector(".sc-editor").hidden = true;
+      closeSidecarModal();
       setMsg(card, "", false);
       await refreshSidecars(card, true);
     } catch (err) {
@@ -431,60 +439,13 @@ function buildSkeleton(host) {
   const list = make("div", "sc-list");
   list.style.marginTop = "8px";
 
-  const ed = make("div", "sc-editor");
-  ed.hidden = true;
-  ed.style.marginTop = "10px";
-  ed.style.borderTop = "1px solid var(--border, rgba(128,128,128,.25))";
-  ed.style.paddingTop = "10px";
-  const edTitle = make("div", "sub sc-ed-title");
-  const edRo = make("div", "sub sc-ed-ro");
-  edRo.style.color = "var(--muted, #777)";
-  edRo.style.margin = "4px 0";
-  const ta = make("textarea", "sc-json");
-  ta.rows = 10;
-  ta.spellcheck = false;
-  ta.style.width = "100%";
-  ta.style.fontFamily = "monospace";
-  const edBtns = make("div", "sc-ed-btns");
-  edBtns.style.display = "flex";
-  edBtns.style.gap = "8px";
-  edBtns.style.marginTop = "8px";
-  const edSave = make("button", "text primary sc-ed-save", t("Save"));
-  edSave.type = "button";
-  const edClose = make("button", "text sc-ed-close", t("Close"));
-  edClose.type = "button";
-  edBtns.append(edSave, edClose);
-  ed.append(edTitle, edRo, ta, edBtns);
-
   foldBtn.onclick = () => {
     const nextCollapsed = foldBtn.getAttribute("aria-expanded") === "true";
     applyGroupFold(card, nextCollapsed);
     saveGroupCollapsed(nextCollapsed);
   };
-  edClose.onclick = () => { editingId = ""; ed.hidden = true; };
-  edSave.onclick = async () => {
-    if (edSave.disabled || !editingId) return;
-    let parsed;
-    try { parsed = JSON.parse(ta.value); } catch { setMsg(card, t("Invalid JSON in private config"), true); return; }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setMsg(card, t("Invalid JSON in private config"), true);
-      return;
-    }
-    edSave.disabled = true;
-    try {
-      await api("sidecar/config", { id: editingId, private: parsed });
-      editingId = "";
-      ed.hidden = true;
-      setMsg(card, "", false);
-      await refreshSidecars(card, true);
-    } catch (err) {
-      setMsg(card, errorText(err), true);
-      edSave.disabled = false;
-    }
-  };
 
-  const expPanel = buildExposurePanelShell(card);
-  body.append(note, dirRow, msg, list, expPanel, ed);
+  body.append(note, dirRow, msg, list);
   card.append(foldBtn, body);
   host.append(card);
   applyGroupFold(card, loadGroupCollapsed());
@@ -498,25 +459,81 @@ function paintSkeletonLabels(host) {
   if (dir) dir.placeholder = t("Folder of provider-serve plugins (empty to turn off)");
   if (q(".sc-dir-save")) q(".sc-dir-save").textContent = t("Save");
   if (q(".sc-rescan")) q(".sc-rescan").textContent = t("Refresh");
-  if (q(".sc-ed-save")) q(".sc-ed-save").textContent = t("Save");
-  if (q(".sc-ed-close")) q(".sc-ed-close").textContent = t("Close");
 }
 
-async function openPrivateEditor(card, p) {
+function buildEditorDialog(card, p, priv) {
+  const ro = p.configEditable === false;
+  const modal = make("div", "sc-modal");
+  const ed = make("div", "sc-dialog sc-editor");
+  ed.setAttribute("role", "dialog");
+  ed.setAttribute("aria-modal", "true");
+  ed.setAttribute("aria-labelledby", "sc-ed-title");
+
+  const head = make("div", "sc-modal-head");
+  const edTitle = make("div", "sc-modal-title sc-ed-title", (p.name || p.id) + " · provider_private_configs");
+  edTitle.id = "sc-ed-title";
+  const xBtn = make("button", "sc-x sc-ed-close-x", "×");
+  xBtn.type = "button";
+  xBtn.title = t("Close");
+  xBtn.setAttribute("aria-label", t("Close"));
+  xBtn.onclick = () => closeSidecarModal();
+  head.append(edTitle, xBtn);
+
+  const body = make("div", "sc-modal-body");
+  const edRo = make("div", "sub sc-ed-ro", ro ? t("provider.json is read-only here (Program Files is never modified)") : "");
+  edRo.style.color = "var(--muted, #777)";
+  edRo.style.display = ro ? "" : "none";
+  const ta = make("textarea", "sc-json");
+  ta.rows = 16;
+  ta.spellcheck = false;
+  ta.value = JSON.stringify(priv || {}, null, 2);
+  ta.readOnly = ro;
+  const err = make("div", "sub sc-msg sc-ed-msg");
+  err.style.color = "var(--danger, #c0392b)";
+  body.append(edRo, ta, err);
+
+  const foot = make("div", "sc-modal-foot sc-ed-btns");
+  const edSave = make("button", "text primary sc-ed-save", t("Save"));
+  edSave.type = "button";
+  edSave.disabled = ro;
+  const edClose = make("button", "text sc-ed-close", t("Close"));
+  edClose.type = "button";
+  foot.append(edSave, edClose);
+  ed.append(head, body, foot);
+  modal.append(ed);
+
+  edClose.onclick = () => closeSidecarModal();
+  edSave.onclick = async () => {
+    if (edSave.disabled || !editingId) return;
+    let parsed;
+    try { parsed = JSON.parse(ta.value); } catch { setMsg(ed, t("Invalid JSON in private config"), true); return; }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      setMsg(ed, t("Invalid JSON in private config"), true);
+      return;
+    }
+    edSave.disabled = true;
+    try {
+      await api("sidecar/config", { id: editingId, private: parsed });
+      closeSidecarModal();
+      setMsg(card, "", false);
+      await refreshSidecars(card, true);
+    } catch (errSave) {
+      setMsg(ed, errorText(errSave), true);
+      edSave.disabled = false;
+    }
+  };
+  return modal;
+}
+
+async function openPrivateEditor(card, p, opener) {
   try {
     const d = await api("sidecar/config?id=" + encodeURIComponent(p.id));
-    const ed = card.querySelector(".sc-editor");
-    const ta = card.querySelector(".sc-json");
-    const ro = p.configEditable === false;
+    closeSidecarModal();
     editingId = p.id;
-    ta.value = JSON.stringify(d.private || {}, null, 2);
-    ta.readOnly = ro;
-    card.querySelector(".sc-ed-save").disabled = ro;
-    card.querySelector(".sc-ed-title").textContent = (p.name || p.id) + " · provider_private_configs";
-    const roNote = card.querySelector(".sc-ed-ro");
-    roNote.textContent = ro ? t("provider.json is read-only here (Program Files is never modified)") : "";
-    roNote.hidden = !ro;
-    ed.hidden = false;
+    const modal = buildEditorDialog(card, p, d.private || {});
+    showSidecarModal(modal, "config", p.id, opener);
+    const ta = modal.querySelector(".sc-json");
+    if (ta) ta.focus();
     setMsg(card, "", false);
   } catch (err) {
     setMsg(card, errorText(err), true);
@@ -687,7 +704,7 @@ function drawRows(card, plugins, force) {
       bExp.type = "button";
       bExp.onclick = (ev) => {
         ev.stopPropagation();
-        toggleExposurePanel(card, p);
+        toggleExposurePanel(card, p, bExp);
       };
       acts.append(bExp);
     }
@@ -696,7 +713,7 @@ function drawRows(card, plugins, force) {
     bCfg.type = "button";
     bCfg.onclick = async (ev) => {
       ev.stopPropagation();
-      await openPrivateEditor(card, p);
+      await openPrivateEditor(card, p, bCfg);
     };
     acts.append(bCfg);
 
@@ -750,12 +767,14 @@ async function refreshSidecars(card, force) {
   }
   const count = card.querySelector(".sc-group-count");
   if (count) count.textContent = String(plugins.length);
+  if (sidecarModal && sidecarModal.id && !plugins.some((p) => p.id === sidecarModal.id)) closeSidecarModal();
   drawRows(card, plugins, force);
 }
 
 export function mountSidecarGroup(host) {
   if (!host) return;
   if (host.dataset.scMounted !== "1") {
+    closeSidecarModal();
     host.dataset.scMounted = "1";
     lastListJSON = "";
     editingId = "";
@@ -767,7 +786,8 @@ export function mountSidecarGroup(host) {
     pollerStarted = true;
     setInterval(() => {
       const h = document.getElementById("sidecarInstalledHost");
-      if (!h || !h.isConnected || document.hidden || !h.querySelector(".sc-card")) return;
+      if (!h || !h.isConnected) { if (sidecarModal) closeSidecarModal(); return; }
+      if (document.hidden || !h.querySelector(".sc-card")) return;
       refreshSidecars(h.querySelector(".sc-card"), false).catch(() => {});
     }, 4000);
   }

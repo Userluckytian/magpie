@@ -195,20 +195,28 @@ test("chromium: Sidecar group mounts on Installed plugins page and globe/actions
       assert((await hermesCard.evaluate((el) => el.getBoundingClientRect().height)) <= 96, "compact card height <= 96px");
       assert((await hermesCard.innerText()).includes("v1.0"), "version rendered on card");
 
-      // Readonly row Edit opens readonly editor and disables Save
+      // Readonly row Edit opens a centered dialog with the readonly editor
       const editLabel = await page.evaluate(() => t("Edit"));
       await hermesCard.locator("button", { hasText: editLabel }).click();
-      assert.equal(await page.locator("#sidecarInstalledHost .sc-editor").isVisible(), true, "editor visible");
-      assert.equal(await page.locator("#sidecarInstalledHost .sc-json").evaluate((el) => el.readOnly), true, "readonly provider.json editor is readOnly");
-      assert.equal(await page.locator("#sidecarInstalledHost .sc-ed-save").isDisabled(), true, "readonly provider.json Save disabled");
-      await page.locator("#sidecarInstalledHost .sc-ed-close").click();
+      const edDialog = page.locator(".sc-modal .sc-editor");
+      await edDialog.waitFor();
+      assert.equal(await edDialog.isVisible(), true, "editor dialog visible");
+      assert.equal(await edDialog.getAttribute("role"), "dialog", "editor is a dialog");
+      assert.equal(await edDialog.getAttribute("aria-modal"), "true", "editor dialog is modal");
+      assert.equal(await page.locator("#sidecarInstalledHost .sc-editor").count(), 0, "card no longer holds an inline editor");
+      assert.equal(await edDialog.locator(".sc-json").evaluate((el) => el.readOnly), true, "readonly provider.json editor is readOnly");
+      assert.equal(await edDialog.locator(".sc-ed-save").isDisabled(), true, "readonly provider.json Save disabled");
+      await edDialog.locator(".sc-ed-close").click();
+      await page.locator(".sc-modal").waitFor({ state: "detached" });
 
-      // Writable row Edit allows editing
+      // Writable row Edit allows editing in the same dialog
       const offCard = page.locator('#sidecarInstalledHost .sc-row[data-id="off-p"]');
       await offCard.locator("button", { hasText: editLabel }).click();
-      assert.equal(await page.locator("#sidecarInstalledHost .sc-json").evaluate((el) => el.readOnly), false, "writable config editable");
-      assert.equal(await page.locator("#sidecarInstalledHost .sc-ed-save").isDisabled(), false, "writable Save enabled");
-      await page.locator("#sidecarInstalledHost .sc-ed-close").click();
+      await edDialog.waitFor();
+      assert.equal(await edDialog.locator(".sc-json").evaluate((el) => el.readOnly), false, "writable config editable");
+      assert.equal(await edDialog.locator(".sc-ed-save").isDisabled(), false, "writable Save enabled");
+      await edDialog.locator(".sc-ed-close").click();
+      await page.locator(".sc-modal").waitFor({ state: "detached" });
 
       // View provider jumps to Providers page and highlights sp-hermes row
       await page.locator('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-goto-provider').click();
@@ -280,10 +288,16 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   assert((await hermesRow.locator(".sc-sub-text").innerText()).includes("2/3"), "initial sub shows 2/3 exposed vs upstream");
   assert.equal(await page.locator('#sidecarInstalledHost .sc-row[data-id="viggle"] .sc-exp-btn').count(), 0, "service card has no model exposure panel");
 
-  // Open panel: initial checked m1, m3
+  // Open panel: a centered modal dialog, initial checked m1, m3
   await hermesRow.locator(".sc-exp-btn").click();
-  const panel = page.locator("#sidecarInstalledHost .sc-exp-panel");
+  const panel = page.locator(".sc-modal .sc-exp-panel");
+  await panel.waitFor();
   assert.equal(await panel.isVisible(), true);
+  assert.equal(await panel.getAttribute("role"), "dialog", "exposure picker is a dialog");
+  assert.equal(await panel.getAttribute("aria-modal"), "true", "exposure dialog is modal");
+  assert.equal(await page.locator("#sidecarInstalledHost .sc-exp-panel").count(), 0, "card no longer holds an inline exposure panel");
+  const listMaxH = await panel.locator(".sc-exp-items").evaluate((el) => parseFloat(getComputedStyle(el).maxHeight));
+  assert(listMaxH > 220, "exposure list scrolling area is taller than the old 220px cap, got " + listMaxH);
   assert.equal(await panel.locator(".sc-exp-cb").count(), 3);
   const cbOf = (mid) => panel.locator(`.sc-exp-cb[data-mid="${mid}"]`);
   assert.equal(await cbOf("m1").isChecked(), true);
@@ -297,18 +311,17 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   await panel.locator(".sc-exp-search").fill("");
   assert.equal(await cbOf("m1").isChecked() && await cbOf("m2").isChecked() && await cbOf("m3").isChecked(), true, "hidden m1 stayed selected while checking m2");
 
-  // Leave only m1 selected; poll and group fold must not clobber draft
+  // Leave only m1 selected; background poll must not clobber draft
   await cbOf("m2").uncheck();
   await cbOf("m3").uncheck();
   await page.waitForTimeout(4200);
+  assert.equal(await panel.isVisible(), true, "poll kept the modal open");
   assert.equal(await cbOf("m1").isChecked(), true, "poll kept m1 draft");
   assert.equal(await cbOf("m2").isChecked() || await cbOf("m3").isChecked(), false, "poll kept m2/m3 unchecked draft");
-  await page.locator("#sidecarInstalledHost .sc-group-fold").click();
-  await page.locator("#sidecarInstalledHost .sc-group-fold").click();
-  assert.equal(await cbOf("m1").isChecked() && !(await cbOf("m2").isChecked()), true, "group fold kept draft");
 
   // Save subset
   await panel.locator(".sc-exp-save").click();
+  await page.locator(".sc-modal").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("1/3"));
   const subsetCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.deepEqual(subsetCall.models, ["m1"]);
@@ -316,8 +329,10 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
 
   // Select none saves noModels:true and keeps row running
   await hermesRow.locator(".sc-exp-btn").click();
+  await panel.waitFor();
   await panel.locator(".sc-exp-none").click();
   await panel.locator(".sc-exp-save").click();
+  await page.locator(".sc-modal").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("0/3"));
   const noneCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.equal(noneCall.noModels, true);
@@ -326,9 +341,11 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
 
   // Restore plugin defaults re-checks all and clears match
   await hermesRow.locator(".sc-exp-btn").click();
+  await panel.waitFor();
   await panel.locator(".sc-exp-reset").click();
   assert.equal(await cbOf("m1").isChecked() && await cbOf("m2").isChecked() && await cbOf("m3").isChecked(), true, "reset checks all upstream models");
   await panel.locator(".sc-exp-save").click();
+  await page.locator(".sc-modal").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("3/3"));
   const defCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.equal(defCall.models.length, 3);
@@ -336,6 +353,7 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
 
   // Match-only payload (no boxes ticked + match pattern -> noModels false)
   await hermesRow.locator(".sc-exp-btn").click();
+  await panel.waitFor();
   await panel.locator(".sc-exp-none").click();
   await panel.locator(".sc-exp-match").fill("m*");
   await panel.locator(".sc-exp-save").click();
@@ -347,16 +365,27 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   const matchCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.equal(matchCall.noModels, false, "match-only save must not set noModels");
   assert.deepEqual(matchCall.match, ["m*"]);
+  await page.locator(".sc-modal").waitFor({ state: "detached" });
 
   // N1: 409 provider_not_owned shows ownership message, not Program Files readonly text
   f.flags.unownedNext = true;
   await hermesRow.locator(".sc-exp-btn").click();
-  await page.locator("#sidecarInstalledHost .sc-exp-panel .sc-exp-save").click();
-  await page.waitForFunction(() => (document.querySelector("#sidecarInstalledHost .sc-msg")?.textContent || "").length > 0);
-  const errMsg = await page.locator("#sidecarInstalledHost .sc-msg").textContent();
+  await panel.waitFor();
+  await page.locator(".sc-modal .sc-exp-save").click();
+  await page.waitForFunction(() => (document.querySelector(".sc-modal .sc-msg")?.textContent || "").length > 0);
+  const errMsg = await page.locator(".sc-modal .sc-msg").textContent();
   assert.equal(errMsg, "This model source is no longer owned by this Sidecar plugin; refresh and retry");
   assert(!errMsg.includes("Program Files"), "409 provider_not_owned must never mention Program Files");
-  await page.locator("#sidecarInstalledHost .sc-exp-cancel").click();
+  await page.locator(".sc-modal .sc-exp-cancel").click();
+  await page.locator(".sc-modal").waitFor({ state: "detached" });
+
+  // Backdrop click keeps the draft; Escape closes the dialog
+  await hermesRow.locator(".sc-exp-btn").click();
+  await panel.waitFor();
+  await page.mouse.click(5, 5);
+  assert.equal(await panel.isVisible(), true, "clicking the backdrop must not close the exposure dialog");
+  await page.keyboard.press("Escape");
+  await page.locator(".sc-modal").waitFor({ state: "detached" });
 
   assert.deepEqual(errors, [], "no page errors");
 });
