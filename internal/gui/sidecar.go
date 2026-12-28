@@ -129,17 +129,23 @@ func (c *sidecarController) close(ctx context.Context) {
 }
 
 func sidecarRoutes(mux *http.ServeMux) {
-	globalSidecarController().routes(mux)
+	sidecarRouteTable(mux, globalSidecarController)
 }
 
 func (c *sidecarController) routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/sidecars", c.handleList)
-	mux.HandleFunc("POST /api/sidecar/dir", c.handleDir)
-	mux.HandleFunc("POST /api/sidecar/start", c.handleStart)
-	mux.HandleFunc("POST /api/sidecar/stop", c.handleStop)
-	mux.HandleFunc("GET /api/sidecar/config", c.handleConfigRead)
-	mux.HandleFunc("POST /api/sidecar/config", c.handleConfigSave)
-	mux.HandleFunc("POST /api/sidecar/open-panel", c.handleOpenPanel)
+	sidecarRouteTable(mux, func() *sidecarController { return c })
+}
+
+// sidecarRouteTable resolves the controller per request so registering
+// providerRoutes (as ~150 GUI tests do) never creates background goroutines.
+func sidecarRouteTable(mux *http.ServeMux, get func() *sidecarController) {
+	mux.HandleFunc("GET /api/sidecars", func(w http.ResponseWriter, r *http.Request) { get().handleList(w, r) })
+	mux.HandleFunc("POST /api/sidecar/dir", func(w http.ResponseWriter, r *http.Request) { get().handleDir(w, r) })
+	mux.HandleFunc("POST /api/sidecar/start", func(w http.ResponseWriter, r *http.Request) { get().handleStart(w, r) })
+	mux.HandleFunc("POST /api/sidecar/stop", func(w http.ResponseWriter, r *http.Request) { get().handleStop(w, r) })
+	mux.HandleFunc("GET /api/sidecar/config", func(w http.ResponseWriter, r *http.Request) { get().handleConfigRead(w, r) })
+	mux.HandleFunc("POST /api/sidecar/config", func(w http.ResponseWriter, r *http.Request) { get().handleConfigSave(w, r) })
+	mux.HandleFunc("POST /api/sidecar/open-panel", func(w http.ResponseWriter, r *http.Request) { get().handleOpenPanel(w, r) })
 }
 
 type sidecarRow struct {

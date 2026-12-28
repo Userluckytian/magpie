@@ -338,3 +338,17 @@ func TestSidecarRealManagerDirRouteValidation(t *testing.T) {
 		t.Fatal("controller close must close underlying manager")
 	}
 }
+
+func TestSidecarTableResolvesControllerLazily(t *testing.T) {
+	ctrl, _, _ := newTestSidecarController()
+	calls := 0
+	mux := http.NewServeMux()
+	sidecarRouteTable(mux, func() *sidecarController { calls++; return ctrl })
+	if calls != 0 {
+		t.Fatalf("registering routes must not resolve controller, calls=%d", calls)
+	}
+	rec, _ := doSidecarReq(mux, "GET", "/api/sidecars", nil)
+	if rec.Code != 200 || calls != 1 {
+		t.Fatalf("first request should resolve once: status=%d calls=%d", rec.Code, calls)
+	}
+}
