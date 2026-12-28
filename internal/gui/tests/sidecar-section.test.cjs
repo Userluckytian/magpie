@@ -11,7 +11,7 @@ const PANEL_URL = "http://127.0.0.1:58123/?gateway=http%3A%2F%2F127.0.0.1%3A1342
 
 function sidecarRows() {
   return [
-    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1", "m2", "m3"], configEditable: false, exposedCount: 2, exposedModels: ["m1", "m3"], exposedNoModels: false, exposedMatch: [], providerId: "sp-hermes" },
+    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1", "m2", "m3"], configEditable: false, exposedCount: 2, exposedModels: ["m1", "m3"], exposedNoModels: false, exposedMatch: [], providerId: "sp-hermes", providerExists: true },
     { id: "viggle", name: "Viggle Farm", version: "1.0", kind: "service", state: "running", port: 58124, baseUrl: "http://127.0.0.1:58124", panelUrl: "http://127.0.0.1:58124/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },
     { id: "off-p", name: "Off Pool", version: "1.0", kind: "chat", state: "stopped", port: 0, panelAvailable: false, enabledByUser: false, configEditable: true, exposedCount: 0, exposedModels: [] },
     { id: "nc-p", name: "Need Config P", version: "1.0", kind: "chat", state: "need_config", port: 58125, baseUrl: "http://127.0.0.1:58125", panelUrl: "http://127.0.0.1:58125/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },

@@ -10627,6 +10627,18 @@ function drawEditor(p, presetID) {
   bar.append(ends);
   ed.append(bar);
   setTimeout(() => (isNew ? (custom || another ? name : endpoint || vertexProject || key) : null)?.focus(), 0);
+  if (p?.sidecar) {
+    if (url) { url.readOnly = true; url.classList.add("sc-locked"); }
+    key.readOnly = true;
+    key.classList.add("sc-locked");
+    const nb = el("div", "sub sc-managed-box"), bb = el("button", "text sc-goto-plugin", t("Manage sidecar plugin"));
+    nb.style.margin = "6px 0";
+    bb.type = "button";
+    bb.style.marginLeft = "8px";
+    bb.onclick = (ev) => { ev.preventDefault(); import("./sidecar.js").then((m) => m.jumpToSidecarPlugin(ev, p.sidecarId)).catch(() => {}); };
+    nb.append(el("span", "sc-managed-text", t("Connection managed by Sidecar plugin")), bb);
+    ed.prepend(nb);
+  }
   return ed;
 }
 

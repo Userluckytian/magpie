@@ -169,13 +169,37 @@ For `chat` plugins:
   and is not in bridge `owned` for this sidecar, the bridge refuses to modify
   it and reports `Status.ErrorCode = "provider_id_conflict"`
   (`TestBridgeDoesNotHijackUserProviderWithSameID`).
-- First creation writes `provider.Provider{ID, Name: snap.Name + " (Sidecar)",
-  Chat: baseURL + "/v1", Key: token, BaseAPI: "chat", Models: models, Off: false,
-  Website: panelURL}` via `provider.Save`, and records ownership in `owned`.
-- Later reconciles on a bridge-owned provider update **only** `Chat`, `Key`,
-  `Website` and (when `autoOff` is set) `Off = false`. User-set `Models`,
-  `Proxy`, `Routing`, `Fallback`, headers and manual `Off = true` are left
-  intact.
+- First creation writes `provider.Provider{ID, Name: bridgeDisplayName(snap)
+  (plugin name without any " (Sidecar)" suffix, falling back to snap.ID when
+  empty), Chat: baseURL + "/v1", Key: token, BaseAPI: "chat", Models: models,
+  Off: false, Website: panelURL}` via `provider.Save`, and records ownership in
+  `owned`.
+- Later reconciles on a bridge-owned provider update `Chat`, `Key`, `Website`,
+  legacy auto-generated names ending in `" (Sidecar)"` (upgraded to
+  `bridgeDisplayName(snap)`; user-customized names left untouched) and (when
+  `autoOff` is set) `Off = false`. User-set `Models`, `Proxy`, `Routing`,
+  `Fallback` and manual `Off = true` are left intact.
+- Editor/connection protection (`sidecar-plugins.md` provider rows):
+  `/api/providers` rows (`providerJSON`) get `sidecar: true` and `sidecarId` for
+  bridge-owned providers via `markSidecarProviderJSON` from a non-initializing
+  `sidecarOwnedProvidersSnapshot()` (never calls `globalSidecarController()`,
+  so opening Providers never spawns the sidecar host; `Bridge.OwnedProviderMap`
+  returns a defensive copy). In `POST /api/provider/save` (`case "save":`),
+  bridge-owned `old.ID` forces `in.Chat/Responses/Anthropic/Gemini/Key/Headers`
+  back to `old` right before `provider.SavePicks(in)` so a form or forged POST
+  cannot overwrite the dynamic loopback URL or per-spawn token; model picks,
+  Proxy/Routing and ordinary custom providers' URL/Key edits are unaffected.
+  In `renderEditor`, rows with `p.sidecar` set both `url` and `key` `readOnly`
+  with class `sc-locked` and prepend a `.sc-managed-box` notice plus a
+  `管理所属插件` (`.sc-goto-plugin`) button that lazy-imports `./sidecar.js`
+  and calls `jumpToSidecarPlugin(ev, sidecarId)` — which switches to Plugins ›
+  Installed (activating `installed` tab), auto-expands the Sidecar group if
+  folded, applies `.sc-flash` and `scrollOnPurpose`/`scrollIntoView` across a 3 s
+  watch window. On plugin cards, `查看供应商 →` only renders when
+  `kind=="chat" && providerId && providerExists` (`ProviderExists` on
+  `sidecarRow` verifies `provider.Find` succeeds), never empty-jumping from
+  unbridged stopped cards. Covered by `sidecar-editor-lock.test.cjs`,
+  `bridge_name_test.go` and `sidecar_phase2_test.go`.
 - When a sidecar stops, changes classification to `service`, or disappears
   from `List()` (directory cleared or switched), `turnOffOwned` sets `Off =
   true` on bridge-owned providers that were on and marks `autoOff = true` in

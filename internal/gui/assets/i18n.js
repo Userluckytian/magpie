@@ -9,6 +9,8 @@ const I18N = {
     "View provider": "查看供应商",
     "Exposed models": "暴露模型",
     "This model source is no longer owned by this Sidecar plugin; refresh and retry": "此模型源已不再由该 Sidecar 插件托管，请刷新后重试",
+    "Manage sidecar plugin": "管理所属插件",
+    "Connection managed by Sidecar plugin": "连接地址与密钥由 Sidecar 插件自动管理",
     "Restore plugin defaults": "恢复插件默认",
     "Match models by pattern": "按模式匹配模型",
     "Folder of provider-serve plugins (empty to turn off)": "provider-serve 插件目录（留空则关闭托管）",

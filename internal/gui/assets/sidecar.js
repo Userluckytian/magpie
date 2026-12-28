@@ -32,6 +32,42 @@ export function exposurePair(row) {
   return { exposed, total };
 }
 
+export async function jumpToSidecarPlugin(ev, sidecarId) {
+  if (ev && typeof window.scrollOnPurpose === "function") window.scrollOnPurpose(ev, 3000);
+  if (!sidecarId || typeof window.show !== "function") return false;
+  try { window.localStorage.setItem("magpie.pluginTab", "installed"); } catch {}
+  await window.show("plugins");
+  const tabBtn = document.querySelector('.opt[data-sub="installed"]');
+  if (tabBtn && !tabBtn.classList.contains("on")) tabBtn.click();
+
+  return new Promise((resolve) => {
+    let lastNode = null;
+    const paint = () => {
+      const r = document.querySelector('#sidecarInstalledHost .sc-row[data-id="' + CSS.escape(sidecarId) + '"]');
+      if (r) {
+        const gf = document.querySelector("#sidecarInstalledHost .sc-group-fold");
+        if (gf && gf.getAttribute("aria-expanded") === "false") gf.click();
+        if (!r.classList.contains("sc-flash")) flashStyle(r);
+        r.scrollIntoView({ block: "nearest" });
+        lastNode = r;
+      }
+    };
+    paint();
+    const iv = setInterval(paint, 400);
+    const target = document.getElementById("sidecarInstalledHost") || document.body;
+    const obs = new MutationObserver(paint);
+    obs.observe(target, { childList: true, subtree: true });
+    setTimeout(() => {
+      clearInterval(iv);
+      obs.disconnect();
+      paint();
+      const keep = lastNode;
+      setTimeout(() => { if (keep) clearFlash(keep); }, 5000);
+      resolve(!!lastNode);
+    }, 3000);
+  });
+}
+
 export function buildExposurePayload(id, selectedIds, matchText) {
   const models = [...new Set((selectedIds || []).map((x) => String(x).trim()).filter(Boolean))];
   const match = [...new Set(String(matchText || "").split(/[,\s]+/).map((x) => x.trim()).filter(Boolean))];
@@ -634,7 +670,7 @@ function drawRows(card, plugins, force) {
       acts.append(bStop);
     }
 
-    if (p.kind === "chat" && p.providerId) {
+    if (p.kind === "chat" && p.providerId && p.providerExists) {
       const bGo = make("button", "text sc-goto-provider", t("View provider") + " →");
       bGo.type = "button";
       bGo.onclick = async (ev) => {
