@@ -5,11 +5,11 @@
 - **目标（Goal）**：让 Sidecar 桥接出的对话模型源在「供应商」页与桥接插件双向关联、观感清晰且连接参数不被手改：默认源名干净显示插件名（不再带生硬的 ` (Sidecar)` 后缀）、编辑器明确提示模型连接由插件托管并锁定 URL/Key 防止手改随机 token、提供从模型源编辑器一键跳回所属 Sidecar 插件卡片并滚动高亮定位的入口；后端对保存做兜底保护，且绝不改动 `Provider` 结构体字段或 `movers` 订阅迁移体系。
 - **运行分支**：`custom-dev`
 - **基线 commit**：`ed9fa00f97d3ac6742f74f8051310cb8425f59b5`（阶段 1 已收口且其后仅计划文档 commit，代码语义与 `02fb13607` 一致）
-- **计划验收 HEAD**：<独立验收后填验收方核对的完整 HEAD SHA>（代码自证完成于 `4c25bf6fc66cd65ddf81e4b304ef6683f558651a`；其后仅 1 个纯 Markdown 自证回填 commit）
+- **计划验收 HEAD**：第 2 轮独立复验核对 HEAD ``e7425233eb9aaac21dd19e308d48b351bd4a9fca``（其后仅纯格式 commit `4f262b765` 与纯 Markdown 收口 commit；`gofmt` 展开无逻辑差异）
 - **关联 Issue-Log**：[`IL-20261228-08`](../../issue-log/2026-12-28.md#il-20261228-08)（跨阶段主条目；阶段 1 已 `已通过` 闭环，本阶段为该条目最后一个阶段，全部验收通过后方可关闭并移出 `OPEN.md`）。关联已关闭 `IL-20261228-03`；`IL-20261228-04` 保持独立 `待处理`。
 - **运行模式**：交互式（本计划经用户确认后再进入实施；实施后独立 `phase-acceptor` 验收）
 - **审查档位**：标准（业务代码改动：先红后绿测试 + 临时 HOME 沙箱自证 + 独立 `phase-acceptor` 验收）
-- **计划状态**：待验收（第 1 轮独立复验 AC-B6 未通过后，C1 与 N1–N4 已在 ``229a4f781`` 修复并通过行为红→绿自证；待第 2 轮独立复验）
+- **计划状态**：已通过（第 1 轮「不通过」C1 修复后，第 2 轮独立复验判「有条件通过」：AC-B1～AC-B6 全过、C1/N1–N4 全闭环，唯一非阻塞条件 F1 已由 `4f262b765` 当场清零并验证，`IL-20261228-08` 正式关闭）
 - **创建日期**：2026-12-28 16:38 (Asia/Shanghai)
 
 ## 1. 阶段开头：上阶段遗留（硬性小节）
@@ -113,12 +113,12 @@
 
 | 编号 | 验收标准（可观察、可复验） | 关联 Task / IL | 验证方式（命令或检查点） | 自证结果 | 独立验收结果 |
 |------|----------------------------|----------------|--------------------------|----------|--------------|
-| AC-B1 | 新桥接源 `Name` 无 ` (Sidecar)` 后缀（直接用插件名）；旧默认名 `X (Sidecar)` 自动更新为插件名而用户手动改名不被覆盖 | Task 1 / IL-08 | V2 中新命名测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
-| AC-B2 | `/api/providers` 给 bridge-owned 源行带 `sidecar:true` 与 `sidecarId`，非 bridge 源不带；未用 Sidecar 时请求不触发单例控制器初始化 | Task 1 / IL-08 | V3 中 Go 测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
-| AC-B3 | 后端保存兜底：对 bridge-owned 源伪造提交 `Chat`/`Key` 被忽略（保留原连接值），而合法 `Models`/`Proxy` 等修改保存生效；普通自定义源修改 URL/Key 不受影响 | Task 1 / IL-08 | V3 中 Go 保存测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
-| AC-B4 | 前端编辑器对 bridge-owned 源将实际可见的 URL 与 Key 输入框设为 `readOnly` 并显示托管说明（普通源编辑器可正常编辑）；模型/代理等用户可编辑项保存正常 | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
-| AC-B5 | 未桥接出模型源的停止行不显示可点的「查看供应商」空跳按钮；从编辑器点击「管理所属插件」可切回「插件 → 已安装」找到对应卡片、自动展开折叠分组、滚入视口并加 `.sc-flash` 高亮（找不到卡片安全降级不报错） | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
-| AC-B6 | `TestCoreScriptBudget` 通过且预算常量零改动，`app.js` 代码增量在预算余量内；新 i18n 键 5 语言齐全无重名、Go/JS 守卫过；不动 `Provider` 字段、`movers`/`retiredBuiltins`、`go.mod`、`.gitignore`，不启动真实插件 | Task 1 & 2 / IL-08 | V3、V5、V6、V9 + `git diff` | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | 待第 2 轮独立复验 |
+| AC-B1 | 新桥接源 `Name` 无 ` (Sidecar)` 后缀（直接用插件名）；旧默认名 `X (Sidecar)` 自动更新为插件名而用户手动改名不被覆盖 | Task 1 / IL-08 | V2 中新命名测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | ✅ 第 2 轮独立复验通过（AC 全 ✅，条件 F1 已清零） |
+| AC-B2 | `/api/providers` 给 bridge-owned 源行带 `sidecar:true` 与 `sidecarId`，非 bridge 源不带；未用 Sidecar 时请求不触发单例控制器初始化 | Task 1 / IL-08 | V3 中 Go 测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | ✅ 第 2 轮独立复验通过（AC 全 ✅，条件 F1 已清零） |
+| AC-B3 | 后端保存兜底：对 bridge-owned 源伪造提交 `Chat`/`Key` 被忽略（保留原连接值），而合法 `Models`/`Proxy` 等修改保存生效；普通自定义源修改 URL/Key 不受影响 | Task 1 / IL-08 | V3 中 Go 保存测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | ✅ 第 2 轮独立复验通过（AC 全 ✅，条件 F1 已清零） |
+| AC-B4 | 前端编辑器对 bridge-owned 源将实际可见的 URL 与 Key 输入框设为 `readOnly` 并显示托管说明（普通源编辑器可正常编辑）；模型/代理等用户可编辑项保存正常 | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | ✅ 第 2 轮独立复验通过（AC 全 ✅，条件 F1 已清零） |
+| AC-B5 | 未桥接出模型源的停止行不显示可点的「查看供应商」空跳按钮；从编辑器点击「管理所属插件」可切回「插件 → 已安装」找到对应卡片、自动展开折叠分组、滚入视口并加 `.sc-flash` 高亮（找不到卡片安全降级不报错） | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | ✅ 第 2 轮独立复验通过（AC 全 ✅，条件 F1 已清零） |
+| AC-B6 | `TestCoreScriptBudget` 通过且预算常量零改动，`app.js` 代码增量在预算余量内；新 i18n 键 5 语言齐全无重名、Go/JS 守卫过；不动 `Provider` 字段、`movers`/`retiredBuiltins`、`go.mod`、`.gitignore`，不启动真实插件 | Task 1 & 2 / IL-08 | V3、V5、V6、V9 + `git diff` | | ✅ 首轮测试通过；C1/N 修复后新增行为断言复跑全绿（见 §9 修复自证） | ✅ 第 2 轮独立复验通过（AC 全 ✅，条件 F1 已清零） |
 
 ## 7. 风险与降级方案
 
@@ -175,3 +175,12 @@
 - **N4**：`sidecar-plugins.md` 同步 `providerExists` 条件与字段说明、`bridgeDisplayName` 准确措辞、Key 元数据/BaseAPI 保护与 `show` 取消分支说明；`sidecar-editor-lock.test.cjs` 改为直接断言可见 `input.base-url` 与 `input[type="password"]` 的 `readOnly`（普通源两者均可编辑对照）。浏览器 10/10 PASS（含新断言）。
 - **复验前自证实测**（临时 HOME 沙箱，`GOPROXY=off`，`-mod=readonly`）：node 单测+i18n/nav 守卫 **24/24 PASS**（52.3s）；浏览器 `sidecar-section`+`sidecar-editor-lock` **10/10 PASS**（41.6s）；`sidecarbridge` 全包 `-race` ok（14.88s）；GUI Sidecar/预算/路由 `-race` ok（3.718s）；Go 翻译定向 ok（3.118s）；Windows `go vet` 与 Linux `go vet` 均 exit 0；提交后于 `229a4f781` 再单跑五语言字典测试 exit 0。
 - **审计备注**：commit `5693a136e` body 中 `x5 locales` 描述有误，已在 `dba32715f` 日志更正且未篡改历史；`ddb9c30bf` 早先红记录为编译错误不符合 `code-standards` 第 1 条，本次修复全部补做了真实行为断言红→绿。用户明确不做真实插件启动实测，本阶段仍未启动任何真实插件。
+
+### 第 2 轮独立复验与 F1 清零收口（2026-12-28 17:17:57–17:22:24 复跑，主会话随后清零 F1）
+
+- **独立验收方与核对 HEAD**：全新未参与实现的只读 `phase-acceptor` 子代理；核对 HEAD `e7425233eb9aaac21dd19e308d48b351bd4a9fca`（与期望完全一致，`main` 为祖先，前后工作区干净、`go.mod/go.sum` SHA-256 不变；未启动真实插件、未触碰运行中的实例 PID `151248`/`78892`/50080）。
+- **独立验收结论**：**有条件通过**。AC-B1～AC-B6 **全部 ✅**；第 1 轮阻塞项 C1 独立核验 **35/35 键值在 5 个核心语言字典中各恰好出现 1 次且非空**（5 语言译文逐项核对无误），N1–N4 **全部闭环确认**。
+- **第 2 轮独立复跑实测**：Windows 与 Linux `go vet` exit 0；`sidecarbridge` `-race` ok 6.439s、`sidecarhost` `-race` ok 7.711s、GUI `-race` 定向 ok 3.084s、CLI parity ok 1.089s、Go 翻译定向 ok 2.252s、`uilang` ok 0.166s；Node 单测+i18n/nav 守卫 **24/24 PASS**（49.14s 墙钟）；Edge Chromium 合并浏览器测试 **10/10 PASS**（41.26s 墙钟）。未运行项：WebKit、`internal/gui` 全包/全仓（基线 `IL-20261228-04`）、真实插件启动联调（用户明确不做）。
+- **唯一非阻塞条件 F1（已当场清零）**：独立复验跑 `gofmt -l` 报 `bridge.go` 的 `isLegacyBridgeName` 两行单行 `if` 未展开。主会话已执行 `gofmt -w` 提交于 **`' + 4f262b765 + '`**，并给 `sidecar-unit.test.cjs` 补文件末尾换行；同收口文档 commit 顺手给 `sidecar-plugins.md` 的 `BaseAPI` 注明「`old.BaseAPI` 非空时」。
+  - F1 清零验证：`gofmt -l`（全部 6 个改动 Go 文件）输出为空；`go test -mod=readonly -tags nogui -race ./internal/sidecarbridge/ -run TestBridgeDefaultProviderNameDropsSidecarSuffixAndPreservesUserRename -count=1` → PASS（`ok 1.474s`）；`node --test sidecar-unit.test.cjs` → 6/6 PASS。
+- **遗留说明（不阻塞代码关闭）**：① 真实插件（如 hermes）从 C 受控接管与真实对话/面板/反向跳转联调未做——系用户在本阶段明确选择「先不实测真实插件」，后续需用户明确授权并在 C 侧先停用对应插件确认独占后另行人工验证；② WebKit 与全仓全包未跑（`IL-20261228-04` 独立 `待处理`）。
