@@ -33,7 +33,7 @@ permission:
 4. **拆 Task 与验证命令**：
    - 每个 Task 写明：目标文件（含测试文件）、行为契约（含兄弟场景 sibling 覆盖）、先红后绿步骤（先跑测试看到真实 FAIL，再实现到 PASS）、预期 commit subject（`<area>: <plain behavior>`）。
    - 测试 fixture 遵循 `docs/code-standards.md`：真实输入字节或真实脱敏响应，测试不访问外网，临时 HOME + 固定 `GOPATH`/`GOMODCACHE`/`GOCACHE`。
-   - 验证矩阵按改动范围选真实命令（例如 `gofmt -l`、`go vet ./...`、交叉 `GOOS` vet、`go test -tags nogui ./...`、GUI/i18n 守卫测试或 `node --test site/*.test.mjs` 等，仅在该领域适用时写），不要写本仓库不存在的脚本（本仓库根目录不是 npm 项目）。
+   - 验证矩阵按改动范围选真实命令（例如 `gofmt -l`、`go vet -mod=readonly ./...`、交叉 `GOOS` vet、`go test -mod=readonly -tags nogui ./...`、GUI/i18n 守卫测试或 `node --test site/*.test.mjs` 等，仅在该领域适用时写），不要写本仓库不存在的脚本（本仓库根目录不是 npm 项目）。所有 `go test`/`go vet` 命令都加 `-mod=readonly`，防止切 `-tags` 时自动改写 `go.mod`/`go.sum`。
 5. **写交接提示词**：按计划模板 §8 的五段结构（基线 / 做 / 不做 / 工作方式 / 交卷）写成完整代码块，确保零上下文 AI 拿到就能做，且包含 commit body 带 `Issue-Log: IL-...` 与回填留痕的要求。
 6. **落盘与索引同步**（你的文件写入权限仅限以下三处，严禁改业务代码、测试文件或上游入口文档）：
    - 新建计划文件 `docs/ai-framework/plans/YYYY-MM-DD-phase-<slug>.md`，替换全部 `<...>` 提示；

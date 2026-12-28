@@ -42,6 +42,7 @@
    - `Issue-Log: IL-YYYYMMDD-NN`（关联条目编号，可多个）。
 3. **测试安全与隔离**：
    - 测试永不访问真实外网（用 `httptest` 与真实字节样本 fixture），遵守 `testenv` 离线约定；
+   - **验证类 `go test` / `go vet` / `go build` 一律加 `-mod=readonly`**：切换 `-tags`（如 `nogui`）时 Go 可能把某些依赖在 `go.mod` 中由 `// indirect` 提升为直接依赖而自动改写 `go.mod`/`go.sum`；只读模式可防止验证过程污染工作区。跑测试前后核对 `git status --porcelain`，若出现非预期 `go.mod`/`go.sum` 改动，先查明再清理；
    - 在临时 HOME 与固定 Go 缓存下跑测试（见 `docs/code-standards.md` Acceptance criteria 第 2 条），绝不读写真实 `~/.codex`、`~/.claude`、`~/.config/magpie` 等用户配置；
    - 同一台机器同一时间只跑一套全量 `go test ./...` 或 GUI 套件；全量跑在评审/推送对应的 HEAD 上。
 4. **工作区整洁与防串提交**：提交前先查 `git status`，只 `git add` 本任务明确修改的文件（禁止无脑 `git add -A` 把别的会话或未排期文件卷进来）；提交后用 `git show --stat HEAD` 核对文件清单与主题一致。
