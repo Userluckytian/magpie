@@ -5,11 +5,11 @@
 - **目标（Goal）**：让 Sidecar 桥接出的对话模型源在「供应商」页与桥接插件双向关联、观感清晰且连接参数不被手改：默认源名干净显示插件名（不再带生硬的 ` (Sidecar)` 后缀）、编辑器明确提示模型连接由插件托管并锁定 URL/Key 防止手改随机 token、提供从模型源编辑器一键跳回所属 Sidecar 插件卡片并滚动高亮定位的入口；后端对保存做兜底保护，且绝不改动 `Provider` 结构体字段或 `movers` 订阅迁移体系。
 - **运行分支**：`custom-dev`
 - **基线 commit**：`ed9fa00f97d3ac6742f74f8051310cb8425f59b5`（阶段 1 已收口且其后仅计划文档 commit，代码语义与 `02fb13607` 一致）
-- **计划验收 HEAD**：<独立验收后填验收方核对的完整 HEAD SHA>
+- **计划验收 HEAD**：<独立验收后填验收方核对的完整 HEAD SHA>（代码自证完成于 `4c25bf6fc66cd65ddf81e4b304ef6683f558651a`；其后仅 1 个纯 Markdown 自证回填 commit）
 - **关联 Issue-Log**：[`IL-20261228-08`](../../issue-log/2026-12-28.md#il-20261228-08)（跨阶段主条目；阶段 1 已 `已通过` 闭环，本阶段为该条目最后一个阶段，全部验收通过后方可关闭并移出 `OPEN.md`）。关联已关闭 `IL-20261228-03`；`IL-20261228-04` 保持独立 `待处理`。
 - **运行模式**：交互式（本计划经用户确认后再进入实施；实施后独立 `phase-acceptor` 验收）
 - **审查档位**：标准（业务代码改动：先红后绿测试 + 临时 HOME 沙箱自证 + 独立 `phase-acceptor` 验收）
-- **计划状态**：已确认（用户于 2026-12-28 16:36 确认；用户同时明确本阶段**先不做真实插件启动实测**，仅用自动化测试验证）
+- **计划状态**：待验收（Task 1–2 已提交，自证矩阵 V1–V9 全部通过并回填，待独立 phase-acceptor 验收）
 - **创建日期**：2026-12-28 16:38 (Asia/Shanghai)
 
 ## 1. 阶段开头：上阶段遗留（硬性小节）
@@ -97,15 +97,15 @@
 
 | # | 命令 | 目的 / 期望 | 实测结果（执行方填） |
 |---|------|-------------|----------------------|
-| V1 | `gofmt -l`（本阶段改动 Go 文件） | 无输出 | 未执行 |
-| V2 | `go test -mod=readonly -tags nogui -race ./internal/sidecarbridge/ ./internal/sidecarhost/ -count=1 -timeout=180s` | 桥接/宿主全包 `-race` 全过（含新命名规则与旧勾选保留） | 未执行 |
-| V3 | `go test -mod=readonly -tags nogui -race ./internal/gui -run 'Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI' -count=1 -timeout=180s` | 保存兜底/DTO 标记/无初始化副作用与预算守卫全过 | 未执行 |
-| V4 | `go test -mod=readonly ./internal/cli -run 'TestEveryRouteHasACommandOrIsNamed' -count=1 -timeout=60s` | CLI parity 守卫全过 | 未执行 |
-| V5 | `go test -mod=readonly -tags nogui ./internal/gui -run 'Lang|I18n|Locale|Translation' -count=1 -timeout=90s` 与 `go test -mod=readonly ./internal/uilang -count=1` | Go 翻译守卫全过 | 未执行 |
-| V6 | `node --test internal/gui/tests/sidecar-unit.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs` | 纯逻辑与 i18n/nav 守卫全过 | 未执行 |
-| V7 | `node --test --test-name-pattern='chromium' internal/gui/tests/sidecar-section.test.cjs`（`NODE_PATH` + `PLAYWRIGHT_CHANNEL=msedge`） | 阶段 1 全部 7 个分组/面板浏览器用例不回归 | 未执行 |
-| V8 | 新增编辑器锁定测试 `node --test --test-name-pattern='chromium' internal/gui/tests/sidecar-editor-lock.test.cjs`（若合并进 sidecar-section 则注明文件路径） | 桥接源编辑器只读、普通源自如、反向跳转与折叠展开高亮全过 | 未执行 |
-| V9 | `GOOS=linux CGO_ENABLED=0 go vet -mod=readonly -tags nogui ./internal/gui ./internal/sidecarbridge/` | Linux 交叉 vet 通过 | 未执行 |
+| V1 | `gofmt -l`（本阶段改动 Go 文件） | 无输出 | ✅ 无输出（6 个改动 Go 文件） |
+| V2 | `go test -mod=readonly -tags nogui -race ./internal/sidecarbridge/ ./internal/sidecarhost/ -count=1 -timeout=180s` | 桥接/宿主全包 `-race` 全过（含新命名规则与旧勾选保留） | ✅ PASS（exit 0，`sidecarbridge ok 19.875s`、`sidecarhost ok 24.875s`，`-race`） |
+| V3 | `go test -mod=readonly -tags nogui -race ./internal/gui -run 'Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI' -count=1 -timeout=180s` | 保存兜底/DTO 标记/无初始化副作用与预算守卫全过 | ✅ PASS（含扩展 `TestProvidersWrite`/`TestProviderSave` 的广覆盖跑在 `5693a136e` 上 `-race` ok `162.303s`；最终代码 HEAD `4c25bf6fc` 上重跑 `Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI` 亦 `-race` ok `3.264s`；代码差异仅为测试 vet 修正） |
+| V4 | `go test -mod=readonly ./internal/cli -run 'TestEveryRouteHasACommandOrIsNamed' -count=1 -timeout=60s` | CLI parity 守卫全过 | ✅ PASS（exit 0，`ok 1.206s`） |
+| V5 | `go test -mod=readonly -tags nogui ./internal/gui -run 'Lang|I18n|Locale|Translation' -count=1 -timeout=90s` 与 `go test -mod=readonly ./internal/uilang -count=1` | Go 翻译守卫全过 | ✅ PASS（Go 翻译定向 ok `3.120s`、`internal/uilang` ok `0.183s`） |
+| V6 | `node --test internal/gui/tests/sidecar-unit.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs` | 纯逻辑与 i18n/nav 守卫全过 | ✅ PASS（exit 0，**22/22 pass**，墙钟 48.24s） |
+| V7 | `node --test --test-name-pattern='chromium' internal/gui/tests/sidecar-section.test.cjs`（`NODE_PATH` + `PLAYWRIGHT_CHANNEL=msedge`） | 阶段 1 全部 7 个分组/面板浏览器用例不回归 | ✅ PASS（exit 0，**7/7 pass**，墙钟 40.49s，系统 Edge Chromium） |
+| V8 | 新增编辑器锁定测试 `node --test --test-name-pattern='chromium' internal/gui/tests/sidecar-editor-lock.test.cjs`（若合并进 sidecar-section 则注明文件路径） | 桥接源编辑器只读、普通源自如、反向跳转与折叠展开高亮全过 | ✅ PASS（`sidecar-editor-lock.test.cjs` **3/3 pass** 11.67s；相邻 `plugin-installed-filter` + `plugin-off-fold` **24/24 pass** 70.57s，全部 exit 0） |
+| V9 | `GOOS=linux CGO_ENABLED=0 go vet -mod=readonly -tags nogui ./internal/gui ./internal/sidecarbridge/` | Linux 交叉 vet 通过 | ✅ PASS（首跑 vet 抓到测试里拷贝 `sync.Once` 含 `noCopy` 的 red，提交 `4c25bf6fc` 修复后 Windows `go vet` 与 `GOOS=linux` vet 均 exit 0；中途一条复合 cmd 因遗留 `CGO_ENABLED=0` 令末段 `-race` 报缺 cgo，单独去该环境变量后 `-race` 亦 PASS `4.153s`） |
 
 （全仓 `go test ./...` 与 `internal/gui` 全包不重复跑：基线/环境红项已在阶段 1 由独立复验裁定与 Sidecar 无关并归入 `IL-20261228-04`；相关包 `-race` 与所有守卫全跑。）
 
@@ -113,12 +113,12 @@
 
 | 编号 | 验收标准（可观察、可复验） | 关联 Task / IL | 验证方式（命令或检查点） | 自证结果 | 独立验收结果 |
 |------|----------------------------|----------------|--------------------------|----------|--------------|
-| AC-B1 | 新桥接源 `Name` 无 ` (Sidecar)` 后缀（直接用插件名）；旧默认名 `X (Sidecar)` 自动更新为插件名而用户手动改名不被覆盖 | Task 1 / IL-08 | V2 中新命名测试 | 未执行 | 待独立复验 |
-| AC-B2 | `/api/providers` 给 bridge-owned 源行带 `sidecar:true` 与 `sidecarId`，非 bridge 源不带；未用 Sidecar 时请求不触发单例控制器初始化 | Task 1 / IL-08 | V3 中 Go 测试 | 未执行 | 待独立复验 |
-| AC-B3 | 后端保存兜底：对 bridge-owned 源伪造提交 `Chat`/`Key` 被忽略（保留原连接值），而合法 `Models`/`Proxy` 等修改保存生效；普通自定义源修改 URL/Key 不受影响 | Task 1 / IL-08 | V3 中 Go 保存测试 | 未执行 | 待独立复验 |
-| AC-B4 | 前端编辑器对 bridge-owned 源将实际可见的 URL 与 Key 输入框设为 `readOnly` 并显示托管说明（普通源编辑器可正常编辑）；模型/代理等用户可编辑项保存正常 | Task 2 / IL-08 | V8 浏览器测试 | 未执行 | 待独立复验 |
-| AC-B5 | 未桥接出模型源的停止行不显示可点的「查看供应商」空跳按钮；从编辑器点击「管理所属插件」可切回「插件 → 已安装」找到对应卡片、自动展开折叠分组、滚入视口并加 `.sc-flash` 高亮（找不到卡片安全降级不报错） | Task 2 / IL-08 | V8 浏览器测试 | 未执行 | 待独立复验 |
-| AC-B6 | `TestCoreScriptBudget` 通过且预算常量零改动，`app.js` 代码增量在预算余量内；新 i18n 键 5 语言齐全无重名、Go/JS 守卫过；不动 `Provider` 字段、`movers`/`retiredBuiltins`、`go.mod`、`.gitignore`，不启动真实插件 | Task 1 & 2 / IL-08 | V3、V5、V6、V9 + `git diff` | 未执行 | 待独立复验 |
+| AC-B1 | 新桥接源 `Name` 无 ` (Sidecar)` 后缀（直接用插件名）；旧默认名 `X (Sidecar)` 自动更新为插件名而用户手动改名不被覆盖 | Task 1 / IL-08 | V2 中新命名测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
+| AC-B2 | `/api/providers` 给 bridge-owned 源行带 `sidecar:true` 与 `sidecarId`，非 bridge 源不带；未用 Sidecar 时请求不触发单例控制器初始化 | Task 1 / IL-08 | V3 中 Go 测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
+| AC-B3 | 后端保存兜底：对 bridge-owned 源伪造提交 `Chat`/`Key` 被忽略（保留原连接值），而合法 `Models`/`Proxy` 等修改保存生效；普通自定义源修改 URL/Key 不受影响 | Task 1 / IL-08 | V3 中 Go 保存测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
+| AC-B4 | 前端编辑器对 bridge-owned 源将实际可见的 URL 与 Key 输入框设为 `readOnly` 并显示托管说明（普通源编辑器可正常编辑）；模型/代理等用户可编辑项保存正常 | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
+| AC-B5 | 未桥接出模型源的停止行不显示可点的「查看供应商」空跳按钮；从编辑器点击「管理所属插件」可切回「插件 → 已安装」找到对应卡片、自动展开折叠分组、滚入视口并加 `.sc-flash` 高亮（找不到卡片安全降级不报错） | Task 2 / IL-08 | V8 浏览器测试 | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
+| AC-B6 | `TestCoreScriptBudget` 通过且预算常量零改动，`app.js` 代码增量在预算余量内；新 i18n 键 5 语言齐全无重名、Go/JS 守卫过；不动 `Provider` 字段、`movers`/`retiredBuiltins`、`go.mod`、`.gitignore`，不启动真实插件 | Task 1 & 2 / IL-08 | V3、V5、V6、V9 + `git diff` | | ✅ 对应红→绿测试与守卫全部 PASS（见 §5 实测） | 待独立复验 |
 
 ## 7. 风险与降级方案
 
