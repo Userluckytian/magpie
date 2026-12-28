@@ -2,10 +2,12 @@ package sidecarhost
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestConfigLoadSaveRoundTrip(t *testing.T) {
@@ -125,5 +127,57 @@ func TestSavePrivateConfigRejectsProgramFilesAndCorrupt(t *testing.T) {
 	after, _ := os.ReadFile(bf)
 	if !bytes.Equal(after, bad) {
 		t.Fatal("corrupt provider.json must be left unchanged")
+	}
+}
+
+func TestPrivateConfigEditableMatchesSaveRefusal(t *testing.T) {
+	tmp := t.TempDir()
+	pfDir := filepath.Join(tmp, "Program Files", "vendors", "plug")
+	roRoot := filepath.Join(tmp, "locked-root")
+	roDir := filepath.Join(roRoot, "plug")
+	okDir := filepath.Join(tmp, "normal", "plug")
+	roots := []string{roRoot}
+
+	if PrivateConfigEditable(pfDir, roots) {
+		t.Fatal("Program Files directory must not be config editable")
+	}
+	if err := SavePrivateConfig(pfDir, map[string]any{}, roots); !errors.Is(err, ErrReadOnlyDir) {
+		t.Fatalf("SavePrivateConfig must refuse Program Files with ErrReadOnlyDir, got %v", err)
+	}
+	if PrivateConfigEditable(roDir, roots) {
+		t.Fatal("directory under readOnlyRoots must not be config editable")
+	}
+	if err := SavePrivateConfig(roDir, map[string]any{}, roots); !errors.Is(err, ErrReadOnlyDir) {
+		t.Fatalf("SavePrivateConfig must refuse readOnlyRoots with ErrReadOnlyDir, got %v", err)
+	}
+	if !PrivateConfigEditable(okDir, roots) {
+		t.Fatal("normal directory outside read-only roots must be config editable")
+	}
+
+	// Manager.ConfigEditable follows the exact same rule via ReadOnlyRoots
+	plugDir := filepath.Join(roRoot, "hermes")
+	if err := os.MkdirAll(plugDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plugDir, "plug.exe"), []byte("MZ"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plugDir, "provider.json"), []byte(`{"id":"hermes","api_version":1,"entry":"plug.exe"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(Deps{ConfigPath: filepath.Join(tmp, "cfg", "sidecar.json"), ScanInterval: 0, ReadOnlyRoots: roots})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = mgr.Close(ctx)
+	}()
+	if err := mgr.SetDir(context.Background(), filepath.Join(roRoot)); err != nil {
+		t.Fatal(err)
+	}
+	if mgr.ConfigEditable("hermes") {
+		t.Fatal("Manager.ConfigEditable must be false for plugin under readOnlyRoots")
 	}
 }

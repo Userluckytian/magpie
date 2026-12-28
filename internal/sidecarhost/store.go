@@ -49,25 +49,40 @@ func SaveConfig(path string, cfg Config) error {
 // SavePrivateConfig replaces only provider_private_configs in dir's
 // provider.json after a backup, writing UTF-8 without a BOM. Program Files
 // and any directory under readOnlyRoots are refused with ErrReadOnlyDir.
-func SavePrivateConfig(dir string, private map[string]any, readOnlyRoots []string) error {
+// PrivateConfigEditable reports whether dir's provider.json may be written by
+// SavePrivateConfig under the exact same Program Files / readOnlyRoots rules.
+func PrivateConfigEditable(dir string, readOnlyRoots []string) bool {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return err
+		return false
 	}
 	abs = filepath.Clean(abs)
-	target := filepath.Join(abs, "provider.json")
 	if isProgramFilesPath(abs) {
-		return ErrReadOnlyDir
+		return false
 	}
+	target := filepath.Join(abs, "provider.json")
 	for _, root := range readOnlyRoots {
 		if root == "" {
 			continue
 		}
 		rabs, err := filepath.Abs(root)
 		if err == nil && pathWithin(rabs, target) {
-			return ErrReadOnlyDir
+			return false
 		}
 	}
+	return true
+}
+
+func SavePrivateConfig(dir string, private map[string]any, readOnlyRoots []string) error {
+	if !PrivateConfigEditable(dir, readOnlyRoots) {
+		return ErrReadOnlyDir
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	abs = filepath.Clean(abs)
+	target := filepath.Join(abs, "provider.json")
 
 	b, err := os.ReadFile(target)
 	if err != nil {

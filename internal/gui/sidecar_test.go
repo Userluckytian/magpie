@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,12 @@ import (
 	"github.com/yetone/magpie/internal/sidecarhost"
 )
 
+func (f *fakeSidecarMgr) ConfigEditable(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.readOnlyIDs[id]
+}
+
 type fakeSidecarMgr struct {
 	mu           sync.Mutex
 	dir          string
@@ -25,6 +32,7 @@ type fakeSidecarMgr struct {
 	startErr     error
 	saveErr      error
 	closedCalled bool
+	readOnlyIDs  map[string]bool
 }
 
 func (f *fakeSidecarMgr) PluginsDir() string { f.mu.Lock(); defer f.mu.Unlock(); return f.dir }
@@ -91,7 +99,12 @@ func (f *fakeSidecarMgr) SavePrivateConfig(id string, private map[string]any) er
 }
 
 type fakeSidecarBr struct {
-	status map[string]sidecarbridge.Status
+	status      map[string]sidecarbridge.Status
+	exposed     map[string][]string
+	exposureErr error
+	lastModels  []string
+	lastNoMod   bool
+	lastMatch   []string
 }
 
 func (b *fakeSidecarBr) Reconcile(ctx context.Context) error { return nil }
@@ -100,10 +113,26 @@ func (b *fakeSidecarBr) Status(id string) sidecarbridge.Status {
 }
 func (b *fakeSidecarBr) Notify()                 {}
 func (b *fakeSidecarBr) Run(ctx context.Context) {}
+func (b *fakeSidecarBr) SetModelExposure(id string, models []string, noModels bool, match []string) ([]string, error) {
+	if b.exposureErr != nil {
+		return nil, b.exposureErr
+	}
+	b.lastModels, b.lastNoMod, b.lastMatch = models, noModels, match
+	out := models
+	if noModels && len(models) == 0 {
+		out = []string{}
+	}
+	if b.exposed == nil {
+		b.exposed = map[string][]string{}
+	}
+	b.exposed[id] = out
+	return out, nil
+}
+func (b *fakeSidecarBr) ExposedModelsFor(id string) []string { return b.exposed[id] }
 
 func newTestSidecarController() (*sidecarController, *fakeSidecarMgr, *fakeSidecarBr) {
 	mgr := &fakeSidecarMgr{
-		snaps: map[string]sidecarhost.Snapshot{}, mfs: map[string]sidecarhost.Manifest{},
+		snaps: map[string]sidecarhost.Snapshot{}, mfs: map[string]sidecarhost.Manifest{}, readOnlyIDs: map[string]bool{},
 	}
 	br := &fakeSidecarBr{status: map[string]sidecarbridge.Status{}}
 	return newSidecarController(mgr, br), mgr, br
@@ -339,6 +368,89 @@ func TestSidecarRealManagerDirRouteValidation(t *testing.T) {
 	}
 }
 
+func TestSidecarModelsRouteAndExposureFields(t *testing.T) {
+	ctrl, mgr, br := newTestSidecarController()
+	mgr.snaps["hermes"] = sidecarhost.Snapshot{ID: "hermes", Name: "Hermes", State: sidecarhost.StateRunning, Port: 58130, BaseURL: "http://127.0.0.1:58130", PanelURL: "http://127.0.0.1:58130/", EnabledByUser: true}
+	mgr.mfs["hermes"] = sidecarhost.Manifest{ID: "hermes", Private: map[string]any{}}
+	mgr.readOnlyIDs["hermes"] = true
+	mgr.snaps["p2"] = sidecarhost.Snapshot{ID: "p2", Name: "P2", State: sidecarhost.StateStopped}
+	mgr.mfs["p2"] = sidecarhost.Manifest{ID: "p2", Private: map[string]any{}}
+	br.status["hermes"] = sidecarbridge.Status{Kind: "chat", Models: []string{"m1", "m2"}, ProviderID: sidecarbridge.BridgeProviderID("hermes")}
+	br.exposed = map[string][]string{"hermes": {"m2"}}
+
+	mux := http.NewServeMux()
+	ctrl.routes(mux)
+
+	_, body := doSidecarReq(mux, "GET", "/api/sidecars", nil)
+	rows := body["plugins"].([]any)
+	byID := map[string]map[string]any{}
+	for _, r := range rows {
+		m := r.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	hr := byID["hermes"]
+	if hr["configEditable"] != false {
+		t.Fatalf("hermes must have configEditable=false, got %v", hr["configEditable"])
+	}
+	if byID["p2"]["configEditable"] != true {
+		t.Fatalf("p2 must default to configEditable=true, got %v", byID["p2"]["configEditable"])
+	}
+	if hr["exposedCount"] != float64(1) || hr["exposedModels"] == nil {
+		t.Fatalf("exposedCount/exposedModels wrong on row: %v", hr)
+	}
+	if byID["p2"]["exposedModels"] == nil || byID["p2"]["exposedCount"] != float64(0) {
+		t.Fatalf("stopped p2 must serialize non-nil empty exposedModels and 0 count: %v", byID["p2"])
+	}
+
+	rec, sb := doSidecarReq(mux, "POST", "/api/sidecar/models", map[string]any{"id": "hermes", "models": []string{"m1"}, "noModels": false, "match": []string{"m3"}})
+	if rec.Code != 200 || sb["ok"] != true || sb["exposedCount"] != float64(1) {
+		t.Fatalf("valid exposure save failed: %d %v", rec.Code, sb)
+	}
+	if !slices.Equal(br.lastModels, []string{"m1"}) || br.lastNoMod || !slices.Equal(br.lastMatch, []string{"m3"}) {
+		t.Fatalf("bridge SetModelExposure got wrong args: %v %v %v", br.lastModels, br.lastNoMod, br.lastMatch)
+	}
+
+	recN, _ := doSidecarReq(mux, "POST", "/api/sidecar/models", map[string]any{"id": "hermes", "models": []string{}, "noModels": true})
+	if recN.Code != 200 || !br.lastNoMod {
+		t.Fatalf("select none must pass noModels=true: %d lastNoMod=%v", recN.Code, br.lastNoMod)
+	}
+
+	br.exposureErr = sidecarbridge.ErrNotOwned
+	recU, bodyU := doSidecarReq(mux, "POST", "/api/sidecar/models", map[string]any{"id": "hermes", "models": []string{"m1"}})
+	if recU.Code != http.StatusConflict || bodyU["code"] != "provider_not_owned" {
+		t.Fatalf("unowned save must be 409 provider_not_owned, got %d %v", recU.Code, bodyU)
+	}
+	br.exposureErr = nil
+
+	rec404, _ := doSidecarReq(mux, "POST", "/api/sidecar/models", map[string]any{"id": "missing", "models": []string{"m1"}})
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("unknown plugin must be 404, got %d", rec404.Code)
+	}
+
+	rec400, _ := doSidecarReq(mux, "POST", "/api/sidecar/models", map[string]any{"models": []string{"m1"}})
+	if rec400.Code != http.StatusBadRequest {
+		t.Fatalf("empty id must be 400, got %d", rec400.Code)
+	}
+
+	chain := appPageOnly("window-secret", noFramedAPI(mux))
+	rFrame := httptest.NewRequest("POST", "/api/sidecar/models", strings.NewReader(`{"id":"hermes","models":["m1"]}`))
+	rFrame.Header.Set("Content-Type", "application/json")
+	rFrame.Header.Set(windowNameHeader, "main")
+	rFrame.Header.Set(windowKeyHeader, "window-secret")
+	rFrame.Header.Set("Origin", "null")
+	recFrame := httptest.NewRecorder()
+	chain.ServeHTTP(recFrame, rFrame)
+	if recFrame.Code != http.StatusForbidden {
+		t.Fatalf("framed exposure save must be 403, got %d", recFrame.Code)
+	}
+	rNoKey := httptest.NewRequest("POST", "/api/sidecar/models", strings.NewReader(`{"id":"hermes","models":["m1"]}`))
+	rNoKey.Header.Set(windowNameHeader, "main")
+	recNoKey := httptest.NewRecorder()
+	chain.ServeHTTP(recNoKey, rNoKey)
+	if recNoKey.Code != http.StatusForbidden {
+		t.Fatalf("missing window key exposure save must be 403, got %d", recNoKey.Code)
+	}
+}
 func TestSidecarTableResolvesControllerLazily(t *testing.T) {
 	ctrl, _, _ := newTestSidecarController()
 	calls := 0

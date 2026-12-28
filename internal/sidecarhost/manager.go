@@ -620,6 +620,20 @@ func (m *Manager) Close(ctx context.Context) error {
 	return nil
 }
 
+// ConfigEditable reports whether private config for id can be saved in place
+// (false for Program Files or readOnlyRoots directories and unknown ids).
+func (m *Manager) ConfigEditable(id string) bool {
+	m.mu.Lock()
+	it, ok := m.items[id]
+	if !ok {
+		m.mu.Unlock()
+		return false
+	}
+	dir := it.m.Dir
+	m.mu.Unlock()
+	return PrivateConfigEditable(dir, m.deps.ReadOnlyRoots)
+}
+
 func (m *Manager) SavePrivateConfig(id string, private map[string]any) error {
 	m.mu.Lock()
 	it, ok := m.items[id]

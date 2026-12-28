@@ -31,6 +31,7 @@ type sidecarManager interface {
 	Get(id string) (sidecarhost.Snapshot, bool)
 	ManifestFor(id string) (sidecarhost.Manifest, bool)
 	SavePrivateConfig(id string, private map[string]any) error
+	ConfigEditable(id string) bool
 }
 
 type sidecarBridge interface {
@@ -38,6 +39,8 @@ type sidecarBridge interface {
 	Status(id string) sidecarbridge.Status
 	Notify()
 	Run(ctx context.Context)
+	SetModelExposure(id string, models []string, noModels bool, match []string) ([]string, error)
+	ExposedModelsFor(id string) []string
 }
 
 type sidecarController struct {
@@ -146,6 +149,7 @@ func sidecarRouteTable(mux *http.ServeMux, get func() *sidecarController) {
 	mux.HandleFunc("GET /api/sidecar/config", func(w http.ResponseWriter, r *http.Request) { get().handleConfigRead(w, r) })
 	mux.HandleFunc("POST /api/sidecar/config", func(w http.ResponseWriter, r *http.Request) { get().handleConfigSave(w, r) })
 	mux.HandleFunc("POST /api/sidecar/open-panel", func(w http.ResponseWriter, r *http.Request) { get().handleOpenPanel(w, r) })
+	mux.HandleFunc("POST /api/sidecar/models", func(w http.ResponseWriter, r *http.Request) { get().handleModelsSave(w, r) })
 }
 
 type sidecarRow struct {
@@ -164,6 +168,9 @@ type sidecarRow struct {
 	Models         []string `json:"models,omitempty"`
 	ModelsError    string   `json:"modelsError,omitempty"`
 	ProviderID     string   `json:"providerId,omitempty"`
+	ConfigEditable bool     `json:"configEditable"`
+	ExposedModels  []string `json:"exposedModels"`
+	ExposedCount   int      `json:"exposedCount"`
 }
 
 func (c *sidecarController) failedInit(w http.ResponseWriter) bool {
@@ -186,12 +193,17 @@ func (c *sidecarController) handleList(w http.ResponseWriter, r *http.Request) {
 		if kind == "" {
 			kind = "chat"
 		}
+		exp := c.bridge.ExposedModelsFor(s.ID)
+		if exp == nil {
+			exp = []string{}
+		}
 		rows = append(rows, sidecarRow{
 			ID: s.ID, Name: s.Name, Version: s.Version, Kind: kind, State: s.State,
 			Port: s.Port, BaseURL: s.BaseURL, PanelURL: s.PanelURL,
 			PanelAvailable: s.State == sidecarhost.StateRunning && s.PanelURL != "",
 			ErrorCode:      s.ErrorCode, Detail: s.Detail, EnabledByUser: s.EnabledByUser,
 			Models: st.Models, ModelsError: st.ModelsError, ProviderID: st.ProviderID,
+			ConfigEditable: c.mgr.ConfigEditable(s.ID), ExposedModels: exp, ExposedCount: len(exp),
 		})
 	}
 	writeJSON(w, map[string]any{"pluginsDir": c.mgr.PluginsDir(), "plugins": rows})
@@ -334,6 +346,40 @@ func (c *sidecarController) handleOpenPanel(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, map[string]string{"url": u})
+}
+
+func (c *sidecarController) handleModelsSave(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	var in struct {
+		ID       string   `json:"id"`
+		Models   []string `json:"models"`
+		NoModels bool     `json:"noModels"`
+		Match    []string `json:"match"`
+	}
+	if !decodeSidecarBody(w, r, &in) || strings.TrimSpace(in.ID) == "" {
+		writeSidecarError(w, http.StatusBadRequest, "bad_request", "")
+		return
+	}
+	if _, ok := c.mgr.Get(in.ID); !ok {
+		writeSidecarError(w, http.StatusNotFound, "unknown_plugin", "")
+		return
+	}
+	exp, err := c.bridge.SetModelExposure(in.ID, in.Models, in.NoModels, in.Match)
+	if err != nil {
+		if errors.Is(err, sidecarbridge.ErrNotOwned) {
+			writeSidecarError(w, http.StatusConflict, "provider_not_owned", "")
+			return
+		}
+		writeSidecarError(w, http.StatusBadRequest, "save_failed", err.Error())
+		return
+	}
+	if exp == nil {
+		exp = []string{}
+	}
+	c.bridge.Notify()
+	writeJSON(w, map[string]any{"ok": true, "exposedModels": exp, "exposedCount": len(exp)})
 }
 
 func buildSidecarPanelURL(mgr sidecarManager, br sidecarBridge, id string) (string, error) {

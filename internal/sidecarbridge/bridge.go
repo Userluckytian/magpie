@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/netguard"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/redirect"
@@ -167,6 +168,100 @@ func (b *Bridge) Status(id string) Status {
 	return st
 }
 
+// ErrNotOwned is returned when an exposure write targets a sidecar id that
+// does not have a bridge-owned provider row.
+var ErrNotOwned = errors.New("sidecarbridge: provider is not owned by the bridge")
+
+// SetModelExposure updates only the model exposure picks (Models, NoModels,
+// Match and conflicting FreeOnly/BestInFamily flags) of bridge-owned provider
+// for sidecar id, serialized under b.mu with Reconcile so token/port rotation
+// never clobbers or races the write. Uses provider.SavePicks so official
+// normalization and PickedFrom bookkeeping apply. Never touches Chat, Key,
+// Proxy, Routing, Fallback or Off, and never changes bridge kind/state.
+func (b *Bridge) SetModelExposure(id string, models []string, noModels bool, match []string) ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	o, ok := b.state.Owned[id]
+	if !ok || o.ProviderID == "" {
+		return nil, ErrNotOwned
+	}
+	p, err := provider.Find(o.ProviderID)
+	if err != nil || p == nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("bridge provider %q not found", o.ProviderID)
+	}
+	cleanModels := cleanExposureIDs(models)
+	cleanMatch := cleanExposureIDs(match)
+	p.Models = cleanModels
+	if len(cleanModels) > 0 {
+		p.NoModels = false
+	} else {
+		p.NoModels = noModels
+	}
+	p.Match = cleanMatch
+	p.BestInFamily = false
+	p.FreeOnly = false
+	if err := provider.SavePicks(*p); err != nil {
+		return nil, err
+	}
+	provider.Changed()
+	return b.exposedModelsLocked(id), nil
+}
+
+// ExposedModelsFor returns the models this sidecar's bridge provider actually
+// exposes to magpie after the user's picks over the upstream filtered list.
+// Always non-nil; empty when sidecar has no bridge-owned provider or user
+// selected none.
+func (b *Bridge) ExposedModelsFor(id string) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.exposedModelsLocked(id)
+}
+
+func (b *Bridge) exposedModelsLocked(id string) []string {
+	out := []string{}
+	o, ok := b.state.Owned[id]
+	if !ok || o.ProviderID == "" {
+		return out
+	}
+	st, hasSt := b.status[id]
+	if !hasSt || len(st.Models) == 0 {
+		return out
+	}
+	p, err := provider.Find(o.ProviderID)
+	if err != nil || p == nil {
+		return out
+	}
+	avail := make([]catalog.Model, 0, len(st.Models))
+	for _, m := range st.Models {
+		if m != "" {
+			avail = append(avail, catalog.Model{ID: m, Name: m})
+		}
+	}
+	for _, m := range p.ExposedOf(avail) {
+		if m.ID != "" {
+			out = append(out, m.ID)
+		}
+	}
+	return out
+}
+
+func cleanExposureIDs(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
 func (b *Bridge) Notify() {
 	select {
 	case b.ch <- struct{}{}:
