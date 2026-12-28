@@ -26,6 +26,7 @@ function fixture(lang, webMode, npmList) {
   const providers = { providers: [{ id: "sp-hermes", name: "Hermes", host: "127.0.0.1:58123", chat: "http://127.0.0.1:58123/v1", key: { set: true, masked: "••••" }, models: [{ id: "m1", on: true }], agents: [], off: false }], presets: [], excluded: [], gateway: { running: true, window: true }, plugins: [] };
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
   const calls = [];
+  const flags = { unownedNext: false };
   const route = async (route) => {
     const request = route.request(), url = new URL(request.url());
     const json = (data, status = 200) => route.fulfill({ status, json: data });
@@ -42,6 +43,7 @@ function fixture(lang, webMode, npmList) {
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/sidecars") return json({ pluginsDir: "D:/fake-sidecars", plugins: rows });
     if (url.pathname === "/api/sidecar/models") {
+      if (flags.unownedNext) { flags.unownedNext = false; return json({ error: "provider_not_owned", code: "provider_not_owned" }, 409); }
       const body = request.postDataJSON();
       calls.push({ path: "/api/sidecar/models", body });
       const r = rows.find((x) => x.id === body.id);
@@ -90,7 +92,7 @@ function fixture(lang, webMode, npmList) {
     const contentType = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" }[path.extname(file)] || "application/octet-stream";
     try { await route.fulfill({ body: await fs.readFile(file), contentType }); } catch { await route.fulfill({ status: 404, body: "" }); }
   };
-  return { route, calls, rows };
+  return { route, calls, rows, flags };
 }
 
 const browserOpts = () => (process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : { channel: "chromium" });
@@ -129,10 +131,9 @@ test("chromium: Sidecar group mounts on Installed plugins page and globe/actions
       await dirInput.fill("D:/draft-inside-installed");
       await page.evaluate(() => { window.__scHostRef = document.getElementById("sidecarInstalledHost"); });
       const filterBtns = page.locator(".pm-bar button.opt, .pm-bar .seg button, .pm-listhead button");
-      if (await filterBtns.count() > 0) {
-        await filterBtns.first().click();
-        await page.waitForTimeout(300);
-      }
+      assert((await filterBtns.count()) > 0, "npm kind filter buttons exist to exercise redraw");
+      await filterBtns.first().click();
+      await page.waitForTimeout(300);
       assert.equal(await page.evaluate(() => window.__scHostRef === document.getElementById("sidecarInstalledHost")), true, "group container node must survive Installed redraw/filter");
       await page.waitForTimeout(4200);
       assert.equal(await dirInput.inputValue(), "D:/draft-inside-installed", "directory draft survives redraw and background poll");
@@ -347,5 +348,41 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   assert.equal(matchCall.noModels, false, "match-only save must not set noModels");
   assert.deepEqual(matchCall.match, ["m*"]);
 
+  // N1: 409 provider_not_owned shows ownership message, not Program Files readonly text
+  f.flags.unownedNext = true;
+  await hermesRow.locator(".sc-exp-btn").click();
+  await page.locator("#sidecarInstalledHost .sc-exp-panel .sc-exp-save").click();
+  await page.waitForFunction(() => (document.querySelector("#sidecarInstalledHost .sc-msg")?.textContent || "").length > 0);
+  const errMsg = await page.locator("#sidecarInstalledHost .sc-msg").textContent();
+  assert.equal(errMsg, "This model source is no longer owned by this Sidecar plugin; refresh and retry");
+  assert(!errMsg.includes("Program Files"), "409 provider_not_owned must never mention Program Files");
+  await page.locator("#sidecarInstalledHost .sc-exp-cancel").click();
+
   assert.deepEqual(errors, [], "no page errors");
+});
+
+test("chromium: View provider scrolls off-screen target row into viewport", { timeout: 60000 }, async (t) => {
+  const browser = await chromium.launch(browserOpts());
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 420 }, reducedMotion: "reduce" });
+  const page = await ctx.newPage(), f = fixture("en", false, []);
+  t.after(() => ctx.close());
+  page.setDefaultTimeout(12000);
+  // Prepend 10 filler provider rows so target sp-hermes starts well below a 420px viewport
+  const fillers = [];
+  for (let i = 0; i < 10; i++) fillers.push({ id: "fill-" + i, name: "Fill Provider " + i, host: "127.0.0.1:59" + (100 + i), key: { set: true, masked: "••••" }, models: [{ id: "m1", on: true }], agents: [], off: false });
+  const baseProviders = { providers: [...fillers, { id: "sp-hermes", name: "Hermes", host: "127.0.0.1:58123", key: { set: true, masked: "••••" }, models: [{ id: "m1", on: true }], agents: [], off: false }], presets: [], excluded: [], gateway: { running: true, window: true }, plugins: [] };
+  const origRoute = f.route;
+  await page.addInitScript(() => { localStorage.setItem("magpie.pluginTab", "installed"); });
+  await page.route("**/*", (route) => {
+    if (new URL(route.request().url()).pathname === "/api/providers") return route.fulfill({ json: baseProviders });
+    return origRoute(route);
+  });
+  await page.goto("http://magpie.test/?view=plugins");
+  await page.waitForSelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-goto-provider');
+  await page.locator('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-goto-provider').click();
+  await page.waitForSelector('.row.provider[data-id="sp-hermes"].sc-flash', { timeout: 8000 });
+  await page.waitForTimeout(3400); // wait past observer watch window so final live node settled
+  const rect = await page.locator('.row.provider[data-id="sp-hermes"]').evaluate((el) => ({ top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom, vh: window.innerHeight }));
+  assert(rect.top >= -1 && rect.bottom <= rect.vh + 1, "target row must be scrolled inside viewport, got " + JSON.stringify(rect));
 });

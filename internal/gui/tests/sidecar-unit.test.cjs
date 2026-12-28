@@ -47,3 +47,14 @@ test("buildExposurePayload covers subset, select-none, match-only and token clea
   assert.deepEqual(m.buildExposurePayload("h", [], " m*,  gpt-*  "), { id: "h", models: [], noModels: false, match: ["m*", "gpt-*"] }, "match-only is not select-none");
   assert.deepEqual(m.buildExposurePayload("h", ["a"], "m*,m*"), { id: "h", models: ["a"], noModels: false, match: ["m*"] }, "match deduped");
 });
+
+test("errorTextKey maps provider_not_owned to ownership message, not Program Files readonly", async () => {
+  const m = await import("../assets/sidecar.js");
+  assert.equal(typeof m.errorTextKey, "function");
+  const k = m.errorTextKey("provider_not_owned");
+  assert.equal(k, "This model source is no longer owned by this Sidecar plugin; refresh and retry");
+  assert.notEqual(k, m.errorTextKey("readonly_dir"), "provider_not_owned must not share Program Files readonly text");
+  assert.equal(m.errorTextKey("readonly_dir"), "provider.json is read-only here (Program Files is never modified)");
+  assert.equal(m.errorTextKey("port_conflict"), "Port conflict: port is already in use (stop the plugin in its other host first)");
+  assert.equal(m.errorTextKey("unknown-code"), "");
+});

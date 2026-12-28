@@ -211,10 +211,6 @@ func (b *Bridge) SetModelExposure(id string, models []string, noModels bool, mat
 	return b.exposedModelsLocked(id), nil
 }
 
-// ExposedModelsFor returns the models this sidecar's bridge provider actually
-// exposes to magpie after the user's picks over the upstream filtered list.
-// Always non-nil; empty when sidecar has no bridge-owned provider or user
-// selected none.
 // ModelExposureFlags returns the saved NoModels flag and Match patterns on
 // sidecar id's bridge-owned provider (match slice always non-nil).
 func (b *Bridge) ModelExposureFlags(id string) (bool, []string) {
@@ -231,6 +227,10 @@ func (b *Bridge) ModelExposureFlags(id string) (bool, []string) {
 	return p.NoModels, append([]string{}, p.Match...)
 }
 
+// ExposedModelsFor returns the models this sidecar's bridge provider actually
+// exposes to magpie after the user's picks over the upstream filtered list.
+// Always non-nil; empty when sidecar has no bridge-owned provider or user
+// selected none.
 func (b *Bridge) ExposedModelsFor(id string) []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()

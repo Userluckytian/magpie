@@ -63,16 +63,21 @@ function setMsg(root, text, isErr) {
   m.style.color = isErr ? "var(--danger, #c0392b)" : "";
 }
 
+export function errorTextKey(code) {
+  switch (code) {
+    case "port_conflict": return "Port conflict: port is already in use (stop the plugin in its other host first)";
+    case "external_running": return "Already running under another host (stop it there first)";
+    case "readonly_dir": return "provider.json is read-only here (Program Files is never modified)";
+    case "provider_not_owned": return "This model source is no longer owned by this Sidecar plugin; refresh and retry";
+    case "bad_config": return "Invalid JSON in private config";
+    default: return "";
+  }
+}
+
 function errorText(err) {
   const code = (err && err.message) || "";
-  switch (code) {
-    case "port_conflict": return t("Port conflict: port is already in use (stop the plugin in its other host first)");
-    case "external_running": return t("Already running under another host (stop it there first)");
-    case "readonly_dir": return t("provider.json is read-only here (Program Files is never modified)");
-    case "provider_not_owned": return t("provider.json is read-only here (Program Files is never modified)");
-    case "bad_config": return t("Invalid JSON in private config");
-    default: return t("Error") + (code ? ": " + code : "");
-  }
+  const key = errorTextKey(code);
+  return key ? t(key) : t("Error") + (code ? ": " + code : "");
 }
 
 function stateText(s) {
@@ -496,27 +501,31 @@ function clearFlash(row) {
 // Providers redraws several passes on first entry (each replaceChildren'ing
 // rows), so keep applying the highlight to the live row across a short watch
 // window and then let the final live node clear its own class.
-function gotoSidecarProvider(p) {
+function gotoSidecarProvider(p, ev) {
   const pid = p.providerId;
   const findRow = () => {
     try { return document.querySelector('#providers .row.provider[data-id="' + CSS.escape(pid) + '"]'); } catch { return null; }
   };
   const nav = typeof window.show === "function" ? Promise.resolve(window.show("providers")).catch(() => {}) : Promise.resolve();
+  if (ev && typeof window.scrollOnPurpose === "function") window.scrollOnPurpose(ev, 3000);
   return nav.then(() => new Promise((resolve) => {
     let lastNode = null;
     const paint = () => {
       const r = findRow();
       if (r) {
         if (!r.classList.contains("sc-flash")) flashStyle(r);
+        r.scrollIntoView({ block: "nearest" });
         lastNode = r;
       }
       return !!r;
     };
     paint();
+    const iv = setInterval(() => paint(), 400);
     const target = document.getElementById("providers") || document.body;
     const obs = new MutationObserver(() => paint());
     obs.observe(target, { childList: true, subtree: true });
     setTimeout(() => {
+      clearInterval(iv);
       obs.disconnect();
       paint();
       const keep = lastNode;
@@ -631,7 +640,7 @@ function drawRows(card, plugins, force) {
       bGo.onclick = async (ev) => {
         ev.stopPropagation();
         bGo.disabled = true;
-        try { await gotoSidecarProvider(p); } finally { bGo.disabled = false; }
+        try { await gotoSidecarProvider(p, ev); } finally { bGo.disabled = false; }
       };
       acts.append(bGo);
     }
