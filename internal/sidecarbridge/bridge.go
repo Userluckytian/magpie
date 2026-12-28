@@ -17,7 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yetone/magpie/internal/netguard"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/redirect"
 	"github.com/yetone/magpie/internal/sidecarhost"
 )
 
@@ -79,13 +81,17 @@ func New(host ManagerView, deps Deps) (*Bridge, error) {
 	}
 	client := deps.HTTPClient
 	if client == nil {
+		dialer := &net.Dialer{Timeout: 3 * time.Second}
 		client = &http.Client{
 			Transport: &http.Transport{
 				Proxy:       nil, // never route loopback sidecar HTTP through a proxy
-				DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
+				DialContext: netguard.Dial(dialer.DialContext),
 			},
-			Timeout: deps.ModelsTimeout,
+			CheckRedirect: redirect.Keep, // same origin only: Bearer token never follows cross-port/host redirects
+			Timeout:       deps.ModelsTimeout,
 		}
+	} else {
+		client = redirect.Keyed(client)
 	}
 	return &Bridge{
 		host: host, statePath: deps.StatePath, client: client, modelsTimeout: deps.ModelsTimeout,

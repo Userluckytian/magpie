@@ -310,6 +310,46 @@ func TestBridgePreservesUserEditsOnTokenRotationAndClearsDir(t *testing.T) {
 	}
 }
 
+func TestBridgeDefaultClientNeverFollowsCrossOriginRedirect(t *testing.T) {
+	isolateProviders(t)
+	sawBToken := false
+	var mu sync.Mutex
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if r.Header.Get("Authorization") != "" {
+			sawBToken = true
+		}
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"id": "m1"}}})
+	}))
+	defer srvB.Close()
+
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, srvB.URL+"/v1/models", http.StatusFound)
+	}))
+	defer srvA.Close()
+
+	h := newFakeHost()
+	h.put(sidecarhost.Snapshot{ID: "redir", Name: "Redir", State: sidecarhost.StateRunning, BaseURL: srvA.URL},
+		sidecarhost.Manifest{ID: "redir", ExposeAll: true, Private: map[string]any{}}, "secret-sidecar-token")
+	b, err := New(h, Deps{StatePath: filepath.Join(t.TempDir(), "state.json"), ModelsTimeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	leaked := sawBToken
+	mu.Unlock()
+	if leaked {
+		t.Fatal("default bridge client must NOT follow cross-origin redirect to another port with Bearer token")
+	}
+	if b.Status("redir").ModelsError == "" {
+		t.Fatal("302 response (not followed) should be recorded as models fetch failure (HTTP 302)")
+	}
+}
+
 func TestBridgeCorruptStateFileRefusesToTouchProviders(t *testing.T) {
 	isolateProviders(t)
 	srv := modelServer(t, "m1")
