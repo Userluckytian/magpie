@@ -18,6 +18,10 @@ export function canOpenPanel(row) {
   return !!row && row.state === "running" && !!row.panelAvailable;
 }
 
+export function isActiveState(state) {
+  return state === "running" || state === "starting" || state === "need_config";
+}
+
 const GLOBE_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9s1.2-6.5 3.6-9z"/></svg>';
 
 let lastListJSON = "";
@@ -209,7 +213,7 @@ function drawRows(card, plugins, force) {
     acts.style.alignItems = "center";
     acts.style.flexShrink = "0";
 
-    if (p.state !== "running" && p.state !== "starting") {
+    if (!isActiveState(p.state)) {
       const bStart = make("button", "text", t("Start"));
       bStart.type = "button";
       bStart.onclick = async (ev) => {

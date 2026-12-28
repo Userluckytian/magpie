@@ -13,6 +13,13 @@ test("sidecar state keys and globe panel availability", async () => {
   assert.equal(m.stateKeyOf("stopped"), "Stopped");
   assert.equal(m.stateKeyOf("unknown"), "Error");
 
+  assert.equal(m.isActiveState("running"), true);
+  assert.equal(m.isActiveState("starting"), true);
+  assert.equal(m.isActiveState("need_config"), true, "need_config keeps child alive and must be stoppable");
+  assert.equal(m.isActiveState("stopped"), false);
+  assert.equal(m.isActiveState("conflict"), false);
+  assert.equal(m.isActiveState("error"), false);
+
   assert.equal(m.canOpenPanel({ state: "running", panelAvailable: true }), true);
   assert.equal(m.canOpenPanel({ state: "running", panelAvailable: false }), false);
   assert.equal(m.canOpenPanel({ state: "stopped", panelAvailable: true }), false);

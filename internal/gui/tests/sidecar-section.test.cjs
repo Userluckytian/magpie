@@ -14,6 +14,7 @@ function fixture(lang, webMode) {
     { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1"] },
     { id: "viggle", name: "Viggle Farm", version: "1.0", kind: "service", state: "running", port: 58124, baseUrl: "http://127.0.0.1:58124", panelUrl: "http://127.0.0.1:58124/", panelAvailable: true, enabledByUser: true },
     { id: "off-p", name: "Off Pool", version: "1.0", kind: "chat", state: "stopped", port: 0, panelAvailable: false, enabledByUser: false },
+    { id: "nc-p", name: "Need Config P", version: "1.0", kind: "chat", state: "need_config", port: 58125, baseUrl: "http://127.0.0.1:58125", panelUrl: "http://127.0.0.1:58125/", panelAvailable: true, enabledByUser: true },
   ];
   const providers = { providers: [], presets: [], excluded: [], gateway: { running: true, window: true } };
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
@@ -40,6 +41,13 @@ function fixture(lang, webMode) {
       calls.push({ path: "/api/sidecar/start", body });
       const r = rows.find((x) => x.id === body.id);
       if (r) r.state = "starting";
+      return json({ ok: true });
+    }
+    if (url.pathname === "/api/sidecar/stop") {
+      const body = request.postDataJSON();
+      calls.push({ path: "/api/sidecar/stop", body });
+      const r = rows.find((x) => x.id === body.id);
+      if (r) { r.state = "stopped"; r.enabledByUser = false; }
       return json({ ok: true });
     }
     if (url.pathname === "/api/sidecar/config" && request.method() === "GET") {
@@ -73,10 +81,10 @@ test("chromium: Sidecar block renders and globe opens loopback panel in desktop 
       await page.addInitScript(() => { window.__popupCalls = []; });
       await page.route("**/*", f.route);
       await page.goto("http://magpie.test/?view=providers");
-      await page.locator("#sidecarHost .sc-row").nth(2).waitFor();
-      assert.equal(await page.locator("#sidecarHost .sc-row").count(), 3);
+      await page.locator("#sidecarHost .sc-row").nth(3).waitFor();
+      assert.equal(await page.locator("#sidecarHost .sc-row").count(), 4);
       const globes = page.locator("#sidecarHost .sc-globe");
-      assert.equal(await globes.count(), 3);
+      assert.equal(await globes.count(), 4);
       assert.equal(await globes.nth(0).isEnabled(), true, "running panel-enabled row globe enabled");
       assert.equal(await globes.nth(2).isEnabled(), false, "stopped row globe disabled");
 
@@ -102,6 +110,21 @@ test("chromium: Sidecar block renders and globe opens loopback panel in desktop 
         await page.waitForTimeout(50);
       }
       assert(f.calls.some((c) => c.path === "/api/sidecar/start" && c.body.id === "off-p"), "Start posted for stopped plugin");
+
+      // C4: need_config row must show Stop (process is alive), not Start
+      const stopLabel = await page.evaluate(() => t("Stop"));
+      const startLabel = await page.evaluate(() => t("Start"));
+      const ncRow = page.locator("#sidecarHost .sc-row").nth(3);
+      const ncStop = ncRow.locator("button", { hasText: stopLabel });
+      assert.equal(await ncStop.count(), 1, "need_config row must render Stop button");
+      assert.equal(await ncRow.locator("button", { hasText: startLabel }).count(), 0, "need_config row must NOT render Start button");
+      assert.equal(await globes.nth(3).isEnabled(), false, "need_config row globe stays disabled until running");
+      await ncStop.first().click();
+      for (let i = 0; i < 40; i++) {
+        if (f.calls.some((c) => c.path === "/api/sidecar/stop")) break;
+        await page.waitForTimeout(50);
+      }
+      assert(f.calls.some((c) => c.path === "/api/sidecar/stop" && c.body.id === "nc-p"), "Stop on need_config posts /api/sidecar/stop with id nc-p");
 
       if (lang === "en") {
         // unsaved directory draft survives 4s background poll
