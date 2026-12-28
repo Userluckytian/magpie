@@ -84,8 +84,9 @@ type instance struct {
 }
 
 type Manager struct {
-	deps    Deps
-	cfgPath string
+	deps       Deps
+	cfgPath    string
+	saveConfig func(path string, cfg Config) error
 
 	cfgMu sync.Mutex // guards sidecar.json read-modify-write, never held with m.mu
 
@@ -128,8 +129,12 @@ func NewManager(deps Deps) (*Manager, error) {
 		deps.FindExternal = findExternal
 	}
 
+	scFn := deps.SaveConfig
+	if scFn == nil {
+		scFn = SaveConfig
+	}
 	m := &Manager{
-		deps: deps, cfgPath: deps.ConfigPath, dir: filepath.Clean(cfg.PluginsDir),
+		deps: deps, cfgPath: deps.ConfigPath, saveConfig: scFn, dir: filepath.Clean(cfg.PluginsDir),
 		items: map[string]*instance{}, settings: cfg.Plugins,
 	}
 	if cfg.PluginsDir == "" {
@@ -236,7 +241,7 @@ func (m *Manager) SetDir(ctx context.Context, dir string) error {
 		return err
 	}
 	fresh.PluginsDir = clean
-	if err := SaveConfig(m.cfgPath, fresh); err != nil {
+	if err := m.saveConfig(m.cfgPath, fresh); err != nil {
 		m.cfgMu.Unlock()
 		return err
 	}
@@ -362,26 +367,30 @@ func (m *Manager) BridgeToken(id string) string {
 }
 
 func (m *Manager) persistSetting(id string, enabled bool, forceKind string) error {
-	m.cfgMu.Lock()
-	cfg, err := LoadConfig(m.cfgPath)
+	var st PluginSetting
+	err := func() error {
+		m.cfgMu.Lock()
+		defer m.cfgMu.Unlock()
+		cfg, err := LoadConfig(m.cfgPath)
+		if err != nil {
+			return err
+		}
+		st = cfg.Plugins[id]
+		st.EnabledByUser = enabled
+		if forceKind != "" {
+			st.ForceKind = forceKind
+		}
+		if cfg.Plugins == nil {
+			cfg.Plugins = map[string]PluginSetting{}
+		}
+		cfg.Plugins[id] = st
+		return m.saveConfig(m.cfgPath, cfg)
+	}()
 	if err != nil {
-		m.cfgMu.Unlock()
-		return err
+		return err // cfgMu is released by the inner closure's defer before returning
 	}
-	st := cfg.Plugins[id]
-	st.EnabledByUser = enabled
-	if forceKind != "" {
-		st.ForceKind = forceKind
-	}
-	if cfg.Plugins == nil {
-		cfg.Plugins = map[string]PluginSetting{}
-	}
-	cfg.Plugins[id] = st
-	if err := SaveConfig(m.cfgPath, cfg); err != nil {
-		return err
-	}
-	m.cfgMu.Unlock()
 
+	// m.mu is acquired only after cfgMu has been released (never nested)
 	m.mu.Lock()
 	m.settings[id] = st
 	if it, ok := m.items[id]; ok {
@@ -414,6 +423,9 @@ func (m *Manager) Start(ctx context.Context, id string) (Snapshot, error) {
 		m.mu.Unlock()
 		return snap, nil
 	}
+	// snapshot manifest/settings under m.mu for all lock-free prechecks
+	man := it.m
+	forceKind := it.forceKind
 	// wait for any stale previous cycle to finish before replacing
 	oldDone := it.cycleDone
 	oldCancel := it.cancel
@@ -434,7 +446,7 @@ func (m *Manager) Start(ctx context.Context, id string) (Snapshot, error) {
 	}
 
 	// port conflict precheck (never spawns, never kills anything external)
-	for _, p := range PrivatePorts(it.m) {
+	for _, p := range PrivatePorts(man) {
 		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p))
 		if err != nil {
 			m.setIdleConflict(it, "port_conflict", fmt.Sprintf("port %d is already in use", p))
@@ -444,14 +456,14 @@ func (m *Manager) Start(ctx context.Context, id string) (Snapshot, error) {
 		_ = ln.Close()
 	}
 
-	if pid, found := m.deps.FindExternal(it.m); found && pid > 0 {
+	if pid, found := m.deps.FindExternal(man); found && pid > 0 {
 		m.setIdleConflict(it, "external_running", fmt.Sprintf("already running under another host (pid %d)", pid))
 		snap, _ := m.Get(id)
 		return snap, fmt.Errorf("%w: pid %d", ErrExternalRun, pid)
 	}
 
 	// persist EnabledByUser before launching so crash restarts see intent
-	if err := m.persistSetting(id, true, it.forceKind); err != nil {
+	if err := m.persistSetting(id, true, forceKind); err != nil {
 		snap, _ := m.Get(id)
 		return snap, err
 	}
@@ -491,8 +503,9 @@ func (m *Manager) setIdleConflict(it *instance, code, detail string) {
 	it.baseURL = ""
 	it.token = ""
 	it.pid = 0
+	fk := it.forceKind
 	m.mu.Unlock()
-	_ = m.persistSetting(it.id, false, it.forceKind)
+	_ = m.persistSetting(it.id, false, fk)
 	m.notify()
 }
 

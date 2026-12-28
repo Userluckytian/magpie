@@ -75,4 +75,6 @@ type Deps struct {
 	// OnChange is called outside the manager lock with a fast non-blocking
 	// function whenever snapshots change. nil disables notifications.
 	OnChange func()
+	// SaveConfig overrides sidecar.json persistence for tests (nil uses SaveConfig).
+	SaveConfig func(path string, cfg Config) error
 }
