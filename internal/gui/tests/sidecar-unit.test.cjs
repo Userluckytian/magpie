@@ -24,7 +24,7 @@ test("sidecar state keys and globe panel availability", async () => {
   assert.equal(m.canOpenPanel({ state: "running", panelAvailable: false }), false);
   assert.equal(m.canOpenPanel({ state: "stopped", panelAvailable: true }), false);
   assert.equal(m.canOpenPanel(null), false);
-  assert.equal(typeof globalThis.window.renderSidecarHost, "function");
+  assert.equal(typeof m.mountSidecarGroup, "function");
 });
 
 test("sidecar collapsed preference defaults to collapsed unless explicitly expanded", async () => {

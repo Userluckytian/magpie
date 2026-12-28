@@ -68,6 +68,21 @@ function instCheck() {
   };
   return { b, say };
 }
+let sidecarBox = null;
+function withSidecarBox(out) {
+  if (!sidecarBox) {
+    sidecarBox = el("div", "sc-installed-group");
+    sidecarBox.id = "sidecarInstalledHost";
+  }
+  out.push(sidecarBox);
+  return out;
+}
+function loadSidecarGroup(box) {
+  import("./sidecar.js").then((m) => {
+    if (box.isConnected) m.mountSidecarGroup(box);
+  }).catch(() => {});
+}
+
 window.pmDrawInstalled = function (ctx) {
   const { body, mine, failed, busy, held, checking, checked, checkedAt, upProg, idleAsk, setIdleAsk, inst, everything, entryOf, kindOf, srcOf, name, onNPM, isGit, newer, gitBehind, shownName, installedRow, ORDER, SOURCES, kindStrip, originButton, logo, act, checkUpdates, cload, drawBody, skeleton, lang, toDiscover } = ctx;
   const out = [];
@@ -75,13 +90,13 @@ window.pmDrawInstalled = function (ctx) {
   if (failed && !mine) {
     out.push(el("p", "pm-empty", t("Couldn't load the plugins: {error}", { error: failed })));
     pmLeftovers(sink, mine, logo, act, busy, held);
-    replaceKeeping(body, out);
+    replaceKeeping(body, withSidecarBox(out)); loadSidecarGroup(sidecarBox);
     return;
   }
   if (!mine) {
     out.push(skeleton(2));
     pmLeftovers(sink, mine, logo, act, busy, held);
-    replaceKeeping(body, out);
+    replaceKeeping(body, withSidecarBox(out)); loadSidecarGroup(sidecarBox);
     return;
   }
   const es = mine.plugins || [];
@@ -93,7 +108,7 @@ window.pmDrawInstalled = function (ctx) {
     none.append(b);
     out.push(none);
     pmLeftovers(sink, mine, logo, act, busy, held);
-    replaceKeeping(body, out);
+    replaceKeeping(body, withSidecarBox(out)); loadSidecarGroup(sidecarBox);
     return;
   }
   // one turned off is left at its version: Update all skips it, so the
@@ -148,7 +163,7 @@ window.pmDrawInstalled = function (ctx) {
     out.push(foot);
   }
   pmLeftovers(sink, mine, logo, act, busy, held);
-  replaceKeeping(body, out);
+  replaceKeeping(body, withSidecarBox(out)); loadSidecarGroup(sidecarBox);
 };
 
 // Plugins switched off fold below the ones on, as Providers' do (swang20201

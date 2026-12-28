@@ -379,22 +379,24 @@ async function refreshSidecars(card, force) {
   drawRows(card, plugins, force);
 }
 
-window.renderSidecarHost = function renderSidecarHost() {
-  const host = document.getElementById("sidecarHost");
+export function mountSidecarGroup(host) {
   if (!host) return;
-  buildSkeleton(host);
-  paintSkeletonLabels(host);
-  lastListJSON = "";
+  if (host.dataset.scMounted !== "1") {
+    host.dataset.scMounted = "1";
+    buildSkeleton(host);
+    paintSkeletonLabels(host);
+    applyCollapsed(host.querySelector(".sc-card"), false);
+    lastListJSON = "";
+  }
 
   if (!pollerStarted) {
     pollerStarted = true;
     setInterval(() => {
-      const h = document.getElementById("sidecarHost");
+      const h = document.getElementById("sidecarInstalledHost");
       if (!h || !h.isConnected || document.hidden || !h.querySelector(".sc-card")) return;
-      refreshSidecars(h, false).catch(() => {});
+      refreshSidecars(h.querySelector(".sc-card"), false).catch(() => {});
     }, 4000);
   }
-  refreshSidecars(host.querySelector(".sc-card"), true).catch((err) => {
-    setMsg(host.querySelector(".sc-card"), errorText(err), true);
-  });
-};
+  const card = host.querySelector(".sc-card");
+  if (card) refreshSidecars(card, false).catch((err) => setMsg(card, errorText(err), true));
+}
