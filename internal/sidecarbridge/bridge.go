@@ -283,8 +283,12 @@ func (b *Bridge) exposedModelsLocked(id string) []string {
 // (plugin name or id + " (Sidecar)") rather than a user's custom rename that
 // merely happens to end with that suffix.
 func isLegacyBridgeName(name string, snap sidecarhost.Snapshot) bool {
-	if name == "" { return false }
-	if name == bridgeDisplayName(snap)+" (Sidecar)" { return true }
+	if name == "" {
+		return false
+	}
+	if name == bridgeDisplayName(snap)+" (Sidecar)" {
+		return true
+	}
 	return snap.ID != "" && name == snap.ID+" (Sidecar)"
 }
 
