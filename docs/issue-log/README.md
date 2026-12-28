@@ -12,7 +12,7 @@ docs/issue-log/
 ```
 
 - **全部入库留痕**：与原版 `ai-framework-skill` 忽略每日日志不同，这里**每日日志也提交进 `custom-dev` 的 Git 历史**，确保换机、回溯、查 commit 关联时证据不丢。
-- **不动上游文件**：不修改仓库 `.gitignore`，不设 git hook，不写 `main` 分支。`docs/issue-log/` 在官方 `main` 中不存在，后续同步 `main` 不会因此产生合并冲突。
+- **不动上游文件**：默认不修改仓库 `.gitignore`，不设 git hook，不写 `main` 分支（**唯一已授权例外**：2026-12-28 用户明确要求「做好 gitignore，这些插件仅本地使用」，故只在 `.gitignore` 文件末尾追加独立注释块 `custom-dev: local-private external (Sidecar) plugins`，其余上游行保持原样以最小化同步 `main` 冲突面）。`docs/issue-log/` 在官方 `main` 中不存在，后续同步 `main` 不会因此产生合并冲突。
 - **提交节奏**：每日日志和 `OPEN.md` 的更新可用独立的 `docs: record issue-log ...` 小提交，或在对应工作提交之后补记真实 commit SHA；**不要在日志里写「本提交 SHA」制造循环引用**。
 
 ## 编号与状态机

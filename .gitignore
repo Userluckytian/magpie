@@ -17,3 +17,11 @@
 /.amp/portals/*
 /internal/helperexe/helper.bin
 /internal/helperexe/helper.sum
+
+# custom-dev: local-private external (Sidecar) plugins — never commit or push
+# Official magpie Go plugins live in /plugins/ and are intentionally NOT ignored.
+# Keep real plugin directories outside this repo (reference by absolute path);
+# if a local copy or link must sit inside the repo, place it ONLY under /local-sidecars/.
+/local-sidecars/
+/sidecar.local/
+/sidecar.local.json

@@ -266,6 +266,35 @@ machine — cross-machine panel proxying is intentionally not part of MVP.
   collided with `plugins/library/i18n.js` and was replaced by core-owned
   `"Open sidecar panel"`).
 
+## Local-only plugin privacy and Git hygiene (`custom-dev`)
+
+External sidecar plugins and their data belong to the local machine only
+(user decision on 2026-12-28: "这些插件我不愿意提交到远程，仅我本地使用").
+They must never enter Git commits or be pushed to `origin`
+(`https://github.com/Userluckytian/magpie.git`):
+
+- **Reference external paths, never vendor them in**: set `pluginsDir` to an
+  absolute directory outside this repo (e.g. the installed `providers`
+  directory). Runtime state (`sidecar.json`, `sidecar-bridge.json`) already
+  lives in magpie's own config directory (`appdir.Config()`) outside the repo,
+  and `PLUGIN_AUTH_TOKEN` exists only in process memory.
+- **One canonical ignored location inside the repo**: if a local plugin copy,
+  junction/symlink, or local sidecar state file must sit inside the working
+  tree, place it **only** under `/local-sidecars/` (or `/sidecar.local/` /
+  `/sidecar.local.json`). Those exact root-anchored paths are listed in the
+  isolated bottom block of `.gitignore`.
+- **Never ignore or touch official `plugins/`**: `/plugins/` and
+  `/internal/gui/assets/plugins/` hold tracked official magpie plugins; the
+  ignore block never uses bare `plugins/` or `*.exe` patterns.
+- **`.gitignore` limits**: it only stops untracked files from being staged
+  accidentally; it does not untrack anything already committed and never
+  protects `git add -f`. Never use `git add -A` or `git add -f` for plugin
+  folders, and only ever stage explicitly named source/doc files. Before any
+  commit run `git status --short` and `git ls-files local-sidecars` (the latter
+  must print nothing).
+- **Branch boundary**: all sidecar work and issue logs live on local branch
+  `custom-dev` and are never pushed to `origin` or merged into `main` without
+  explicit user instruction.
 ## Verification
 
 Chromium browser test with mocked API routes (`NODE_PATH` pointing at an installed `playwright` package, without adding repo `node_modules`): `node --test internal/gui/tests/sidecar-section.test.cjs` (Chromium only in environments without WebKit).
