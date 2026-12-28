@@ -5,11 +5,11 @@
 - **目标（Goal）**：集中修复上一阶段独立验收发现的 4 个条件项缺陷（C1–C4），完成红→绿测试与 `-race` 并发回归、Chromium 回归，再经独立 `phase-acceptor` 复验通过后关闭 `IL-20261228-03`。
 - **运行分支**：`custom-dev`
 - **基线 commit**：`701a2f0c9e597aa1e9974a9efd56eec2b92474bf`（代码语义基线；实施前分支实际 HEAD 为 `0208cec278e2a7161e5d429953169dafcbc6901e`，两者仅隔 1 个纯文档回填 commit）
-- **计划验收 HEAD**：待本阶段实施完成后由独立验收方在「9. 验收记录」填写实际核对的完整 SHA
+- **计划验收 HEAD**：代码末次提交为 `dfa5b2ca1d7e35b80ccdb23badf6f3a9e9cdacaa`（紧随其后的 1 个 commit 仅回填计划/issue-log/文档段落，无代码差异）；独立复验方在「9. 验收记录」填实际核对的完整 HEAD SHA
 - **关联 Issue-Log**：`IL-20261228-03`（链接：[../../issue-log/2026-12-28.md#il-20261228-03](../../issue-log/2026-12-28.md#il-20261228-03)）；`IL-20261228-04`（环境/基线测试红项，**不在本阶段修复范围**，仅交叉引用）
 - **运行模式**：**交互式**（本计划经用户确认后才实施；复验通过后向用户汇报并请求人工真实插件联调授权）
 - **审查档位**：**标准**（先红后绿测试 + `-race` 专项 + 独立 `phase-acceptor` 复验）
-- **计划状态**：实施中（用户已于 2026-12-28 14:24 确认计划，含 Task 4 可选项，开始修复 C1–C4）
+- **计划状态**：待验收（用户已于 2026-12-28 14:23 确认计划；C1–C4 及可选 C5① 均已修复并自证通过，待独立 phase-acceptor 复验）
 - **创建日期**：2026-12-28 13:56 (Asia/Shanghai)
 
 ## 1. 阶段开头：上阶段遗留（硬性小节）
@@ -20,10 +20,10 @@
 
 | 编号 | 未通过项原文（严重度） | 关联 IL / AC | 本阶段 Task | 当前状态 |
 |------|------------------------|--------------|-------------|----------|
-| C1 | 「`internal/sidecarhost/manager.go:380-382` `persistSetting` 在 `SaveConfig` 返回错误时未执行 `m.cfgMu.Unlock()`，一旦 `sidecar.json` 写盘失败会永久占住 `cfgMu`，后续 `Start`/`Stop`/`SetDir`/`Close` 全部死锁。」（中等，P1）<br>最小修复建议：内层闭包 + `defer m.cfgMu.Unlock()` 确保所有 return 路径释放 `cfgMu`，`m.mu` 在 `cfgMu` 释放后再获取；补测试「`SaveConfig` 失败后紧接着调用 `Stop`/`Start` 在超时内返回且不阻塞」。 | `IL-20261228-03` / AC-4 锁纪律 | Task 1 | 待处理 |
-| C2 | 「`internal/sidecarhost/manager.go:437,447`（及 454 行 `it.forceKind`）在 `m.mu` 外读取 `it.m`，而生产配置 `ScanInterval=3s`（`internal/gui/sidecar.go:61`）触发 `Rescan` 在 `m.mu` 下写 `it.m = mf`（`manager.go:283`），构成真实数据竞争；现有测试 `ScanInterval: 0` 未覆盖并发 `Rescan`+`Start`。」（中等，P1）<br>最小修复建议：在 `Start` 开头持 `m.mu` 拷贝 `man := it.m`、`forceKind := it.forceKind` 到局部变量，预检、`FindExternal`、`persistSetting` 与 `setIdleConflict` 全程使用快照（同时排查 `Start` 路径所有 `it.m`/`it.forceKind` 在锁外的裸读）；补并发 `Rescan`+`Start`/`Stop` 的非零 `ScanInterval` `-race` 测试。 | `IL-20261228-03` / AC-4 | Task 1 | 待处理 |
-| C3 | 「`internal/sidecarhost/manager.go:251` `SetDir` 无条件调用 `m.stopAllRunning(ctx)`，即使用户保存的是与当前完全相同的 `pluginsDir`（`changed == false`）也会停掉所有正在运行的 sidecar 并把 `enabledByUser` 持久化为 `false`。」（中等，P2）<br>最小修复建议：仅在目录发生变化（`changed`）或清目录（`clean == ""`）时停止旧实例；同目录仅 `Rescan()` 刷新清单；补「运行中再次 `SetDir` 为同一路径，PID 不变且不 respawn、`enabledByUser` 不变」测试。 | `IL-20261228-03` / 目录设置语义 | Task 2 | 待处理 |
-| C4 | 「`internal/gui/assets/sidecar.js:212` 把 `need_config` 归入 `p.state !== "running" && p.state !== "starting"` 分支，渲染『启动』按钮而非『停止』；但 `need_config` 下子进程仍存活且 `wantRun=true`，点『启动』幂等无效，用户无法在行内单独停止该实例。」（中等偏低，P2）<br>最小修复建议：导出纯函数 `isActiveState(state)`（`running`/`starting`/`need_config` 均为 true）并让按钮分支用它判断，`need_config` 行显示「停止」调 `/api/sidecar/stop`；补 `sidecar-unit.test.cjs` 和 Chromium `sidecar-section.test.cjs` 覆盖按钮类型与停止请求。 | `IL-20261228-03` / AC-12 | Task 3 | 待处理 |
+| C1 | 「`internal/sidecarhost/manager.go:380-382` `persistSetting` 在 `SaveConfig` 返回错误时未执行 `m.cfgMu.Unlock()`，一旦 `sidecar.json` 写盘失败会永久占住 `cfgMu`，后续 `Start`/`Stop`/`SetDir`/`Close` 全部死锁。」（中等，P1）<br>最小修复建议：内层闭包 + `defer m.cfgMu.Unlock()` 确保所有 return 路径释放 `cfgMu`，`m.mu` 在 `cfgMu` 释放后再获取；补测试「`SaveConfig` 失败后紧接着调用 `Stop`/`Start` 在超时内返回且不阻塞」。 | `IL-20261228-03` / AC-4 锁纪律 | Task 1 | 已修复自证通过，待复验 |
+| C2 | 「`internal/sidecarhost/manager.go:437,447`（及 454 行 `it.forceKind`）在 `m.mu` 外读取 `it.m`，而生产配置 `ScanInterval=3s`（`internal/gui/sidecar.go:61`）触发 `Rescan` 在 `m.mu` 下写 `it.m = mf`（`manager.go:283`），构成真实数据竞争；现有测试 `ScanInterval: 0` 未覆盖并发 `Rescan`+`Start`。」（中等，P1）<br>最小修复建议：在 `Start` 开头持 `m.mu` 拷贝 `man := it.m`、`forceKind := it.forceKind` 到局部变量，预检、`FindExternal`、`persistSetting` 与 `setIdleConflict` 全程使用快照（同时排查 `Start` 路径所有 `it.m`/`it.forceKind` 在锁外的裸读）；补并发 `Rescan`+`Start`/`Stop` 的非零 `ScanInterval` `-race` 测试。 | `IL-20261228-03` / AC-4 | Task 1 | 已修复自证通过，待复验 |
+| C3 | 「`internal/sidecarhost/manager.go:251` `SetDir` 无条件调用 `m.stopAllRunning(ctx)`，即使用户保存的是与当前完全相同的 `pluginsDir`（`changed == false`）也会停掉所有正在运行的 sidecar 并把 `enabledByUser` 持久化为 `false`。」（中等，P2）<br>最小修复建议：仅在目录发生变化（`changed`）或清目录（`clean == ""`）时停止旧实例；同目录仅 `Rescan()` 刷新清单；补「运行中再次 `SetDir` 为同一路径，PID 不变且不 respawn、`enabledByUser` 不变」测试。 | `IL-20261228-03` / 目录设置语义 | Task 2 | 已修复自证通过，待复验 |
+| C4 | 「`internal/gui/assets/sidecar.js:212` 把 `need_config` 归入 `p.state !== "running" && p.state !== "starting"` 分支，渲染『启动』按钮而非『停止』；但 `need_config` 下子进程仍存活且 `wantRun=true`，点『启动』幂等无效，用户无法在行内单独停止该实例。」（中等偏低，P2）<br>最小修复建议：导出纯函数 `isActiveState(state)`（`running`/`starting`/`need_config` 均为 true）并让按钮分支用它判断，`need_config` 行显示「停止」调 `/api/sidecar/stop`；补 `sidecar-unit.test.cjs` 和 Chromium `sidecar-section.test.cjs` 覆盖按钮类型与停止请求。 | `IL-20261228-03` / AC-12 | Task 3 | 已修复自证通过，待复验 |
 
 ### 非阻塞附记（原验收 C5 / C6 裁决记录）
 
@@ -91,7 +91,7 @@
 - **修复实现**：`export function isActiveState(state)` 返回 `state === "running" || state === "starting" || state === "need_config"`；`drawRows` 中按钮分支改为 `if (!isActiveState(p.state))` 显示 Start，`else` 显示 Stop（调 `api("sidecar/stop", {id: p.id})`）。不新增英文翻译 key。
 - **绿验证**：
   - `node --test internal/gui/tests/sidecar-unit.test.cjs` PASS。
-  - Chromium 测试（注意沙箱环境变量坑：若临时改 HOME/USERPROFILE，**必须保留默认 `LOCALAPPDATA` 或显式设 `$env:PLAYWRIGHT_BROWSERS_PATH = 'C:\Users\ASUS\AppData\Local\ms-playwright'`**，避免上次验收首次运行因 `LOCALAPPDATA` 被改而找不到 `chrome.exe` 的环境失败）：设 `$env:NODE_PATH = 'D:\AI_Projects\teamorouter-project\node_modules'` 运行 `node --test internal/gui/tests/sidecar-section.test.cjs`，跑完取消该环境变量 → 全部 PASS。跑后复核 `nav-timeout.test.cjs` 通过（新测试仍不新增无 nav-timeout 的 `setDefaultTimeout`）。
+  - Chromium 测试（注意沙箱环境变量坑：若临时改 HOME/USERPROFILE，**必须保留默认 `LOCALAPPDATA` 或显式设 `$env:PLAYWRIGHT_BROWSERS_PATH = 'C:\Users\ASUS\AppData\Local\ms-playwright'`**，避免上次验收首次运行因 `LOCALAPPDATA` 被改而找不到 `chrome.exe` 的环境失败）：设 `$env:NODE_PATH = 'D:\Programs\LobsterAI\resources\SKILLs\pptx\node_modules'; $env:PLAYWRIGHT_CHANNEL = 'msedge'` 运行 `node --test internal/gui/tests/sidecar-section.test.cjs`，跑完取消该环境变量 → 全部 PASS。跑后复核 `nav-timeout.test.cjs` 通过（新测试仍不新增无 nav-timeout 的 `setDefaultTimeout`）。
 - **提交计划**：subject `gui: show stop button for need-config sidecars`；body 写 FAIL→PASS 输出（node 与 Chromium）与 `Issue-Log: IL-20261228-03`。
 
 ### Task 4（可选顺手项，非复验阻塞条件）：C5① 端口并集补齐与文档对齐
@@ -120,13 +120,13 @@
 
 | # | 命令 | 目的 / 期望 | 实测结果（执行方填） |
 |---|------|-------------|----------------------|
-| W1 | `gofmt -l internal/sidecarhost` | 无输出 | 待填 |
-| W2 | `go test -mod=readonly -race ./internal/sidecarhost/ ./internal/sidecarbridge/ -count=1 -timeout=180s`（随后 `-count=3` 复跑新并发测试） | C1/C2/C3 新测试与两包全部测试在 `-race` 下通过，无 DATA RACE、无死锁 | 待填 |
-| W3 | `go test -mod=readonly -race -tags nogui ./internal/gui -run 'Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI' -count=1` | 预算未变、路由与守卫测试全过 | 待填 |
-| W4 | `node --test internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs internal/gui/tests/sidecar-unit.test.cjs` | 4 个官方守卫 + 单元测试全过 | 待填 |
-| W5 | Chromium：`$env:NODE_PATH='D:\AI_Projects\teamorouter-project\node_modules'`（保留默认 `LOCALAPPDATA` 或设 `PLAYWRIGHT_BROWSERS_PATH` 指只读缓存）`node --test internal/gui/tests/sidecar-section.test.cjs` | `need_config` 行显示 Stop 并可停止 + 既有地球按钮用例全 PASS | 待填 |
-| W6 | 定向守卫复跑：`internal/netguard TestEveryDialAsksHold`、`internal/redirect TestEveryClientHasARule`、`internal/proc TestNoCommandBypassesProc`、`internal/cli TestEveryRouteHasACommandOrIsNamed` | 相关全仓守卫全 exit 0 | 待填 |
-| W7 | `git diff --stat` / `git status` 与红线文件 diff 检查 | 仅本阶段 4 个条件项相关文件（及可选 C5① 对应文档）改动；预算常量、`Provider` 字段、`IL-20261228-04` 相关测试文件、`go.mod`/`go.sum` 零改动；B 与 C 目录零写入；工作区干净 | 待填 |
+| W1 | `gofmt -l internal/sidecarhost` | 无输出 | ✅ PASS：`gofmt -l` 输出为空（exit 0） |
+| W2 | `go test -mod=readonly -race ./internal/sidecarhost/ ./internal/sidecarbridge/ -count=1 -timeout=180s`（随后 `-count=3` 复跑新并发测试） | C1/C2/C3 新测试与两包全部测试在 `-race` 下通过，无 DATA RACE、无死锁 | ✅ PASS：`sidecarhost ok 10.055s` / `sidecarbridge ok 4.075s`（默认标签 + `-race`）；三个新遗留修复测试在 `-race -tags nogui` 下 `-count=3` 全 PASS（exit 0）；全程 `GOPROXY=off` 沙箱运行 |
+| W3 | `go test -mod=readonly -race -tags nogui ./internal/gui -run 'Sidecar|TestCoreScriptBudget|TestEveryRouteIsNamedForTheCLI' -count=1` | 预算未变、路由与守卫测试全过 | ✅ PASS：`-race` 下 `Sidecar`/`TestCoreScriptBudget`/`TestEveryRouteIsNamedForTheCLI` 全部通过（exit 0）；本阶段 `app.js` 零改动，预算增量 0 B，预算常量未动 |
+| W4 | `node --test internal/gui/tests/nav-timeout.test.cjs internal/gui/tests/page-going.test.cjs internal/gui/tests/i18n-keys.test.cjs internal/gui/tests/i18n-en-no-cjk.test.cjs internal/gui/tests/sidecar-unit.test.cjs` | 4 个官方守卫 + 单元测试全过 | ✅ PASS：4 个官方 node 守卫 + `sidecar-unit`（含 `isActiveState` 断言）共 **19/19 PASS**（exit 0，45.3s） |
+| W5 | Chromium：`$env:NODE_PATH='D:\Programs\LobsterAI\resources\SKILLs\pptx\node_modules'; $env:PLAYWRIGHT_CHANNEL='msedge'`（保留默认 `LOCALAPPDATA` 或设 `PLAYWRIGHT_BROWSERS_PATH` 指只读缓存）`node --test internal/gui/tests/sidecar-section.test.cjs` | `need_config` 行显示 Stop 并可停止 + 既有地球按钮用例全 PASS | ✅ PASS：4/4 PASS（exit 0，16.1s）。执行环境实况：原 teamorouter 项目的 playwright 在会话中途被其项目侧移除，改用 LobsterAI 自带只读模块 + 系统 Edge Chromium 通道（默认 LOCALAPPDATA 未改、未下载浏览器）；测试覆盖 need_config 行有 Stop 无 Start、地球禁用、点击 Stop POST stop 且 en/zh 全过。注：测试标题前缀 chromium: 为原测试名，实际内核为系统 Edge Chromium |
+| W6 | 定向守卫复跑：`internal/netguard TestEveryDialAsksHold`、`internal/redirect TestEveryClientHasARule`、`internal/proc TestNoCommandBypassesProc`、`internal/cli TestEveryRouteHasACommandOrIsNamed` | 相关全仓守卫全 exit 0 | ✅ PASS：四个目标守卫 exit 码依次为 0,0,0,0（全 exit 0） |
+| W7 | `git diff --stat` / `git status` 与红线文件 diff 检查 | 仅本阶段 4 个条件项相关文件（及可选 C5① 对应文档）改动；预算常量、`Provider` 字段、`IL-20261228-04` 相关测试文件、`go.mod`/`go.sum` 零改动；B 与 C 目录零写入；工作区干净 | ✅ PASS：改动范围仅限 sidecarhost 相关 Go/测试、sidecar.js 与两个 sidecar 测试文件及计划/日志/子系统文档；红线文件（预算常量、provider.go、migrate.go、go.mod/sum、app.js、IL-04 基线测试文件）diff 全空；git diff --check exit 0；C 与 Program Files 零写入 |
 
 （完整全仓 `go test -tags nogui ./...` 本阶段默认**不重跑**——刚在本日跑过一次 32 分钟全量并定位非本改动环境红项；本阶段为小范围定向缺陷修复，重跑 W1–W6 全部相关包与全仓守卫即可。若用户或独立验收要求再跑全量，须单独说明并串行执行。未重跑全量如实标「未运行（原因：沿用上轮全量证据且本轮仅局部修复）」，不冒称全量绿。）
 
@@ -134,11 +134,16 @@
 
 | 编号 | 验收标准（可观察、可复验） | 关联 Task / IL | 验证方式 | 自证结果 | 独立复验结果 |
 |------|----------------------------|----------------|----------|----------|--------------|
-| AC-F1 | C1 已修：`SaveConfig` 返回错误后，`cfgMu` 在所有路径释放；后续 `Start`/`Stop` 调用在 2s 内正常返回不阻塞，且任何路径都不嵌套持有 `cfgMu` 与 `m.mu` | Task 1 / IL-20261228-03 | `TestManagerConfigSaveFailureDoesNotDeadlock` 先超时 FAIL、修复后 PASS（附代码核对） | 待填 | 待独立复验 |
-| AC-F2 | C2 已修：`Start`/`setIdleConflict` 路径不再在 `m.mu` 外裸读 `it.m`/`it.forceKind`；开启 `ScanInterval` 并并发 `Rescan`+`Start`/`Stop` 时 `-race` 零 DATA RACE（含修复前 `-race` 报 DATA RACE 的红证据） | Task 1 / IL-20261228-03 | `TestManagerConcurrentRescanAndStartRace` 在 `-race` 下 `-count=3` 全过 | 待填 | 待独立复验 |
-| AC-F3 | C3 已修：运行中再次 `SetDir` 为同一路径时进程不被停掉（PID 不变、`enabledByUser` 仍为 true、不重复 spawn）；目录真正变化时仍正常停止并清理旧目录实例 | Task 2 / IL-20261228-03 | `TestManagerSameDirSetDirKeepsRunningProcess` 先 FAIL 后 PASS | 待填 | 待独立复验 |
-| AC-F4 | C4 已修：`need_config` 行显示「停止」按钮（不显示「启动」），点击调用 `/api/sidecar/stop`；`isActiveState` 纯函数单测通过 | Task 3 / IL-20261228-03 | `sidecar-unit.test.cjs` 与 Chromium `sidecar-section.test.cjs` 先 FAIL 后 PASS | 待填 | 待独立复验 |
-| AC-F5 | 范围与红线守住：预算常量/`app.js`（本阶段无改动则增量 0）/`Provider` 字段/基线环境测试文件零改动，B/C/运行中服务零写入，相关全仓守卫与 node 守卫全绿，未跑项如实写明 | Task 5 / IL-20261228-03 | W3/W4/W6/W7 结果与独立 diff 核对 | 待填 | 待独立复验 |
+| AC-F1 | C1 已修：`SaveConfig` 返回错误后，`cfgMu` 在所有路径释放；后续 `Start`/`Stop` 调用在 2s 内正常返回不阻塞，且任何路径都不嵌套持有 `cfgMu` 与 `m.mu` | Task 1 / IL-20261228-03 | `TestManagerConfigSaveFailureDoesNotDeadlock` 先超时 FAIL、修复后 PASS（附代码核对） | ✅ 已修并验证：persistSetting 内层闭包 defer Unlock，m.mu 在闭包外获取；死锁红测试修复后约 0.05s 通过（-race -count=3 全过） | 待独立复验 |
+| AC-F2 | C2 已修：`Start`/`setIdleConflict` 路径不再在 `m.mu` 外裸读 `it.m`/`it.forceKind`；开启 `ScanInterval` 并并发 `Rescan`+`Start`/`Stop` 时 `-race` 零 DATA RACE（含修复前 `-race` 报 DATA RACE 的红证据） | Task 1 / IL-20261228-03 | `TestManagerConcurrentRescanAndStartRace` 在 `-race` 下 `-count=3` 全过 | ✅ 已修并验证：Start 用锁内 man/forceKind 快照，setIdleConflict 锁内拷贝；并发测试修复前 -race 报 DATA RACE、修复后 -count=3 与整包 -race 全过 | 待独立复验 |
+| AC-F3 | C3 已修：运行中再次 `SetDir` 为同一路径时进程不被停掉（PID 不变、`enabledByUser` 仍为 true、不重复 spawn）；目录真正变化时仍正常停止并清理旧目录实例 | Task 2 / IL-20261228-03 | `TestManagerSameDirSetDirKeepsRunningProcess` 先 FAIL 后 PASS | ✅ 已修并验证：SetDir 同目录只 Rescan；同目录测试修复前 PID 消失变 stopped、修复后 PID 不变不重启，真换目录旧端口仍回收 | 待独立复验 |
+| AC-F4 | C4 已修：`need_config` 行显示「停止」按钮（不显示「启动」），点击调用 `/api/sidecar/stop`；`isActiveState` 纯函数单测通过 | Task 3 / IL-20261228-03 | `sidecar-unit.test.cjs` 与 Chromium `sidecar-section.test.cjs` 先 FAIL 后 PASS | ✅ 已修并验证：isActiveState 含 need_config；单测与浏览器测试（Stop 按钮、无 Start、POST stop）均先红后绿 | 待独立复验 |
+| AC-F5 | 范围与红线守住：预算常量/`app.js`（本阶段无改动则增量 0）/`Provider` 字段/基线环境测试文件零改动，B/C/运行中服务零写入，相关全仓守卫与 node 守卫全绿，未跑项如实写明 | Task 5 / IL-20261228-03 | W3/W4/W6/W7 结果与独立 diff 核对 | ✅ 守住：app.js 增量 0，预算常量/Provider 字段/基线测试文件/go.mod/sum diff 全空；W3/W4/W6 全绿；未重跑全仓及未跑 WebKit/真实插件接管已如实写明 | 待独立复验 |
+
+### 阶段 2 执行环境变更附记（如实记录）
+
+- 执行 Task 3 浏览器测试期间，原外部借用路径 `D:\AI_Projects\teamorouter-project\node_modules\playwright` 被该项目自身依赖操作移除（`Test-Path` 变 False），并非 magpie 仓库或脚本删除。随后改用 LobsterAI 安装包内自带的只读 `playwright` 模块（`D:\Programs\LobsterAI\resources\SKILLs\pptx\node_modules`），其默认捆绑 Chromium 修订号不在本机缓存，因此用 `PLAYWRIGHT_CHANNEL=msedge` 调用系统已装 Microsoft Edge（Chromium 内核）运行，结果稳定全过；全程未执行任何 `npm install` 或浏览器下载，仓库内无新增依赖文件。
+- 全仓 `go test -tags nogui ./...` 本阶段**未重跑**（阶段 1 刚在本日执行过 32.2 分钟完整全量并定位非本改动环境红项；本阶段为小范围局部修复，已完整复跑所有相关包 `-race` 与全仓相关守卫 W2/W3/W6）。
 
 ## 7. 风险与降级方案
 
@@ -171,7 +176,7 @@
 
 【4. 工作方式】
 - 所有 go test 加 -mod=readonly 在临时 HOME（同时 USERPROFILE）+ 固定原 GOPATH/GOMODCACHE/GOCACHE 沙箱里跑，跑完清理临时 HOME；必须确认 go.mod/go.sum 零 diff 后才提交。
-- Playwright 运行用 $env:NODE_PATH='D:\AI_Projects\teamorouter-project\node_modules'，且若改临时 HOME 必须保留默认 LOCALAPPDATA 或设 PLAYWRIGHT_BROWSERS_PATH='C:\Users\ASUS\AppData\Local\ms-playwright'（只读使用浏览器缓存），否则 chrome.exe 找不到。跑后取消这些环境变量。
+- Playwright 运行用 $env:NODE_PATH='D:\Programs\LobsterAI\resources\SKILLs\pptx\node_modules'; $env:PLAYWRIGHT_CHANNEL='msedge'，且若改临时 HOME 必须保留默认 LOCALAPPDATA 或设 PLAYWRIGHT_BROWSERS_PATH='C:\Users\ASUS\AppData\Local\ms-playwright'（只读使用浏览器缓存），否则 chrome.exe 找不到。跑后取消这些环境变量。
 - 提交用 `area: plain behavior`，body 写真实红测试输出（含 -race 的 DATA RACE 栈行）与修复后命令结果及 `Issue-Log: IL-20261228-03`；只 git add 明确文件，提交后核对 git show --stat HEAD。
 - 留痕（计划矩阵/AC 回填、issue-log、OPEN.md）单独作为最后 1 个 docs commit，commit 后工作区保持干净。
 

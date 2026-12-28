@@ -113,7 +113,7 @@ Locking and concurrency rules:
   (`TestManagerDoesNotAutoStartOnNewOrSetDir`). `SetDir` requires an absolute
   existing directory (or `""` to clear) and does not launch what it scans.
 - **Conflict refusal without touching external processes**: before spawning,
-  `Start` probes every `PrivatePorts` port (`panel_port` and `require_ports`)
+  `Start` probes every `PrivatePorts` port (`panel_port`, any explicit port in a valid loopback `panel_url`, and `require_ports`)
   on `127.0.0.1` with a temporary TCP `net.Listen`; a busy port produces
   `StateConflict`, `errorCode = "port_conflict"`, sentinel `ErrPortConflict`,
   and zero spawns. `FindExternal` (default `findExternal`, matching via
