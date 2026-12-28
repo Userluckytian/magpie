@@ -57,7 +57,7 @@ func TestSidecarSaveGuardKeepsManagedConnectionFieldsOnly(t *testing.T) {
 	provID := sidecarbridge.BridgeProviderID("hermes")
 	if err := provider.Save(provider.Provider{
 		ID: provID, Name: "Hermes", Chat: "http://127.0.0.1:4567/v1", Key: "real-sidecar-token",
-		Headers: map[string]string{"X-Real": "1"}, BaseAPI: "chat", Models: []string{"m1"}, Proxy: "direct",
+		Headers: map[string]string{"X-Real": "1"}, BaseAPI: "chat", KeyName: "main-key", KeyProtocol: "openai", Models: []string{"m1"}, Proxy: "direct",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +92,13 @@ func TestSidecarSaveGuardKeepsManagedConnectionFieldsOnly(t *testing.T) {
 	}
 
 	// Malicious / stray editor edit of bridge-owned connection fields
-	postSave(`{"id":"` + provID + `","from":"` + provID + `","name":"Hermes","chat":"http://evil.invalid/v1","key":"hacked-key","headers":{"X-Evil":"1"},"proxy":"direct","models":["m2"]}`)
+	postSave(`{"id":"` + provID + `","from":"` + provID + `","name":"Hermes","chat":"http://evil.invalid/v1","key":"hacked-key","keyName":"evil-name","keyProtocol":"anthropic","baseAPI":"responses","headers":{"X-Evil":"1"},"proxy":"direct","models":["m2"]}`)
 	p, err := provider.Find(provID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if p.KeyName != "main-key" || string(p.KeyProtocol) != "openai" || p.BaseAPI != "chat" {
+		t.Fatalf("key metadata and BaseAPI must stay with managed key: %+v", p)
 	}
 	if p.Chat != "http://127.0.0.1:4567/v1" || p.Key != "real-sidecar-token" || p.Headers["X-Evil"] != "" {
 		t.Fatalf("bridge-managed connection fields must survive editor save: %+v", p)

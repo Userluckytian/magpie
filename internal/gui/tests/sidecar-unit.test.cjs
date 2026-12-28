@@ -1,6 +1,7 @@
 // Pure logic checks for the lazily loaded sidecar section (no browser).
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
+const { strings } = require("./strings.cjs");
 
 globalThis.window = globalThis;
 
@@ -57,4 +58,46 @@ test("errorTextKey maps provider_not_owned to ownership message, not Program Fil
   assert.equal(m.errorTextKey("readonly_dir"), "provider.json is read-only here (Program Files is never modified)");
   assert.equal(m.errorTextKey("port_conflict"), "Port conflict: port is already in use (stop the plugin in its other host first)");
   assert.equal(m.errorTextKey("unknown-code"), "");
+});
+
+test("all Sidecar i18n keys exist in each of the 5 core language dictionaries", () => {
+  const core = strings().files[0].dict;
+  const keys = [
+    "View provider",
+    "Exposed models",
+    "Restore plugin defaults",
+    "Match models by pattern",
+    "This model source is no longer owned by this Sidecar plugin; refresh and retry",
+    "Manage sidecar plugin",
+    "Connection managed by Sidecar plugin",
+  ];
+  for (const lang of ["zh", "zh-TW", "ja", "de", "ko"]) {
+    assert(core && typeof core[lang] === "object", "core i18n dictionary missing language block " + lang);
+    for (const k of keys) {
+      const v = core[lang][k];
+      assert(typeof v === "string" && v.length > 0, lang + " is missing Sidecar translation key: " + k);
+    }
+  }
+});
+
+test("jumpToSidecarPlugin respects window.show returning false without touching DOM", async () => {
+  const m = await import("../assets/sidecar.js");
+  const savedShow = window.show, savedScroll = window.scrollOnPurpose, savedLS = window.localStorage;
+  const hadDoc = Object.prototype.hasOwnProperty.call(globalThis, "document");
+  const savedDoc = globalThis.document;
+  let domTouched = false;
+  try {
+    window.scrollOnPurpose = () => true;
+    window.localStorage = { setItem() {} };
+    window.show = async () => false;
+    globalThis.document = { querySelector() { domTouched = true; return null; } };
+    const r = await m.jumpToSidecarPlugin(null, "hermes");
+    assert.equal(r, false, "cancelled show must return false");
+    assert.equal(domTouched, false, "cancelled show must not query/click hidden DOM");
+  } finally {
+    window.show = savedShow;
+    window.scrollOnPurpose = savedScroll;
+    window.localStorage = savedLS;
+    if (hadDoc) globalThis.document = savedDoc; else delete globalThis.document;
+  }
 });

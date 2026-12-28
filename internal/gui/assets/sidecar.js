@@ -36,7 +36,8 @@ export async function jumpToSidecarPlugin(ev, sidecarId) {
   if (ev && typeof window.scrollOnPurpose === "function") window.scrollOnPurpose(ev, 3000);
   if (!sidecarId || typeof window.show !== "function") return false;
   try { window.localStorage.setItem("magpie.pluginTab", "installed"); } catch {}
-  await window.show("plugins");
+  const shown = await window.show("plugins");
+  if (shown === false) return false;
   const tabBtn = document.querySelector('.opt[data-sub="installed"]');
   if (tabBtn && !tabBtn.classList.contains("on")) tabBtn.click();
 

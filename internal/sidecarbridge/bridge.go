@@ -279,6 +279,15 @@ func (b *Bridge) exposedModelsLocked(id string) []string {
 	return out
 }
 
+// isLegacyBridgeName reports whether name is still a bridge-generated default
+// (plugin name or id + " (Sidecar)") rather than a user's custom rename that
+// merely happens to end with that suffix.
+func isLegacyBridgeName(name string, snap sidecarhost.Snapshot) bool {
+	if name == "" { return false }
+	if name == bridgeDisplayName(snap)+" (Sidecar)" { return true }
+	return snap.ID != "" && name == snap.ID+" (Sidecar)"
+}
+
 func bridgeDisplayName(snap sidecarhost.Snapshot) string {
 	if strings.TrimSpace(snap.Name) != "" {
 		return snap.Name
@@ -586,7 +595,7 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 			p.Chat = base
 			p.Key = tok
 			p.Website = panelURL
-			if strings.HasSuffix(p.Name, " (Sidecar)") {
+			if isLegacyBridgeName(p.Name, snap) {
 				p.Name = bridgeDisplayName(snap)
 			}
 			// user models/Proxy/Routing/Fallback/Off preserved; only restore bridge's own AutoOff

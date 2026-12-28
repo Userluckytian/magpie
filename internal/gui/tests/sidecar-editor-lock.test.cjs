@@ -78,12 +78,10 @@ test("chromium: Sidecar-managed provider editor locks URL/Key and jumps back to 
       const box = page.locator(".sc-managed-box");
       await box.waitFor({ state: "visible" });
       assert.equal(await box.locator(".sc-goto-plugin").count(), 1, "manage-plugin button present");
-      const locked = page.locator("input.sc-locked");
-      assert((await locked.count()) >= 2, "URL and Key inputs carry sc-locked class");
-      for (let i = 0; i < (await locked.count()); i++) {
-        assert.equal(await locked.nth(i).evaluate((el) => el.readOnly), true, "Sidecar-managed URL/Key input must be readOnly");
-      }
       assert.equal(await page.locator("input.base-url").evaluate((el) => el.readOnly), true, "base-url input readOnly");
+      const keyInput = page.locator('input[type="password"]').first();
+      assert(await keyInput.count() === 1, "key password input visible in editor");
+      assert.equal(await keyInput.evaluate((el) => el.readOnly), true, "key input itself readOnly on Sidecar-managed provider");
 
       // Clicking Manage plugin navigates back to Installed, unfolds group and highlights target card
       await box.locator(".sc-goto-plugin").click();
@@ -101,6 +99,7 @@ test("chromium: Sidecar-managed provider editor locks URL/Key and jumps back to 
       await page.waitForSelector("input.base-url");
       assert.equal(await page.locator("input.base-url").evaluate((el) => el.readOnly), false, "plain custom URL stays editable");
       assert.equal(await page.locator(".sc-managed-box").count(), 0, "plain custom has no sidecar managed box");
+      assert.equal(await page.locator('input[type="password"]').first().evaluate((el) => el.readOnly), false, "plain custom key input stays editable");
 
       assert.deepEqual(errors, [], "no page errors");
     });

@@ -51,6 +51,18 @@ func TestBridgeDefaultProviderNameDropsSidecarSuffixAndPreservesUserRename(t *te
 	if p3.Name != "My Custom Display" {
 		t.Fatalf("user-customized name must never be overwritten, got %q", p3.Name)
 	}
+	// Even a user name that happens to end with " (Sidecar)" is not a legacy auto default
+	p3.Name = "Custom Label (Sidecar)"
+	if err := provider.Save(*p3); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p4, _ := findByID(provID)
+	if p4.Name != "Custom Label (Sidecar)" {
+		t.Fatalf("user custom name ending in (Sidecar) must not be overwritten, got %q", p4.Name)
+	}
 
 	owned := b.OwnedProviderMap()
 	if owned["hermes"] != provID {

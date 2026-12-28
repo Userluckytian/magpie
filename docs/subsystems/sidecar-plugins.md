@@ -170,13 +170,13 @@ For `chat` plugins:
   it and reports `Status.ErrorCode = "provider_id_conflict"`
   (`TestBridgeDoesNotHijackUserProviderWithSameID`).
 - First creation writes `provider.Provider{ID, Name: bridgeDisplayName(snap)
-  (plugin name without any " (Sidecar)" suffix, falling back to snap.ID when
+  (plugin name (no suffix added), falling back to snap.ID when
   empty), Chat: baseURL + "/v1", Key: token, BaseAPI: "chat", Models: models,
   Off: false, Website: panelURL}` via `provider.Save`, and records ownership in
   `owned`.
 - Later reconciles on a bridge-owned provider update `Chat`, `Key`, `Website`,
-  legacy auto-generated names ending in `" (Sidecar)"` (upgraded to
-  `bridgeDisplayName(snap)`; user-customized names left untouched) and (when
+  legacy exact default names equal to `bridgeDisplayName(snap)+" (Sidecar)"` or `snap.ID+" (Sidecar)"` (upgraded to
+  `bridgeDisplayName(snap)`; user names — even ones merely ending in `" (Sidecar)"` — left untouched) and (when
   `autoOff` is set) `Off = false`. User-set `Models`, `Proxy`, `Routing`,
   `Fallback` and manual `Off = true` are left intact.
 - Editor/connection protection (`sidecar-plugins.md` provider rows):
@@ -185,19 +185,18 @@ For `chat` plugins:
   `sidecarOwnedProvidersSnapshot()` (never calls `globalSidecarController()`,
   so opening Providers never spawns the sidecar host; `Bridge.OwnedProviderMap`
   returns a defensive copy). In `POST /api/provider/save` (`case "save":`),
-  bridge-owned `old.ID` forces `in.Chat/Responses/Anthropic/Gemini/Key/Headers`
+  bridge-owned `old.ID` forces `in.Chat/Responses/Anthropic/Gemini/Key/Headers`, key metadata (`KeyName`/`KeyProtocol`/weights/plan) and `BaseAPI`
   back to `old` right before `provider.SavePicks(in)` so a form or forged POST
   cannot overwrite the dynamic loopback URL or per-spawn token; model picks,
   Proxy/Routing and ordinary custom providers' URL/Key edits are unaffected.
   In `renderEditor`, rows with `p.sidecar` set both `url` and `key` `readOnly`
   with class `sc-locked` and prepend a `.sc-managed-box` notice plus a
   `管理所属插件` (`.sc-goto-plugin`) button that lazy-imports `./sidecar.js`
-  and calls `jumpToSidecarPlugin(ev, sidecarId)` — which switches to Plugins ›
+  and calls `jumpToSidecarPlugin(ev, sidecarId)` — which first checks `window.show("plugins")` (if it returns `false` on cancelled draft-leave it stops immediately without touching DOM) and otherwise switches to Plugins ›
   Installed (activating `installed` tab), auto-expands the Sidecar group if
   folded, applies `.sc-flash` and `scrollOnPurpose`/`scrollIntoView` across a 3 s
   watch window. On plugin cards, `查看供应商 →` only renders when
-  `kind=="chat" && providerId && providerExists` (`ProviderExists` on
-  `sidecarRow` verifies `provider.Find` succeeds), never empty-jumping from
+  `kind=="chat" && providerId && providerExists` , never empty-jumping from
   unbridged stopped cards. Covered by `sidecar-editor-lock.test.cjs`,
   `bridge_name_test.go` and `sidecar_phase2_test.go`.
 - When a sidecar stops, changes classification to `service`, or disappears
@@ -230,7 +229,7 @@ cross-site fetches) and `appPageOnly` (window name header plus
 
 | Route | Request body / query | Behavior & errors |
 | --- | --- | --- |
-| `GET /api/sidecars` | none | `200 {pluginsDir, plugins: [...]}` from in-memory snapshots merged with bridge `Status` (`kind`, `models`, `modelsError`, `providerId`) plus `configEditable` (`Manager.ConfigEditable`, same rule as `SavePrivateConfig`), `exposedModels` (effective models exposed to magpie after user picks), `exposedCount`, `exposedNoModels` and `exposedMatch` (non-nil arrays/bools serialized). `panelAvailable` is true iff running with non-empty panel base URL. No tokens, no private map. |
+| `GET /api/sidecars` | none | `200 {pluginsDir, plugins: [...]}` from in-memory snapshots merged with bridge `Status` (`kind`, `models`, `modelsError`, `providerId`) plus `configEditable` (`Manager.ConfigEditable`, same rule as `SavePrivateConfig`), `exposedModels` (effective models exposed to magpie after user picks), `exposedCount`, `exposedNoModels`, `exposedMatch` and `providerExists` (`provider.Find` found `providerId`, gating card `View provider`). `panelAvailable` is true iff running with non-empty panel base URL. No tokens, no private map. |
 | `POST /api/sidecar/dir` | `{dir}` | `Manager.SetDir` (absolute existing directory or `""`); reconciles bridge so old owned providers turn off; **never spawns** anything. `400 invalid_dir` on bad path. |
 | `POST /api/sidecar/start` | `{id}` | Calls `Manager.Start`; returns `starting`/`running` snapshot immediately. `409 port_conflict`, `409 external_running`, or `400 start_failed` on failure. |
 | `POST /api/sidecar/stop` | `{id}` | Calls `Manager.Stop` (bounded wait for owned tree exit); returns `stopped` snapshot. |
@@ -327,7 +326,7 @@ spaces). Pure service rows never show an `Exposed models` button.
 
 Compact card interactions: `Start`/`Stop` (`isActiveState` includes
 `need_config`), 🌐 (`api("sidecar/open-panel")` then `api("open")`), `View
-provider →` (only for `chat` rows with `providerId`: calls `window.show("providers")`
+provider →` (only for `chat` rows with `providerId` AND `providerExists`: calls `window.show("providers")`
 and uses a 3 s `MutationObserver` watch to apply `.sc-flash` highlight onto the
 live `.row.provider[data-id=...]` node across Providers' multi-pass initial
 redraws), and `Edit` (`Details`/private config editor; when `configEditable`

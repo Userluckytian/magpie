@@ -4164,6 +4164,10 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 						// proxy and routing edits above still stand).
 						in.Chat, in.Responses, in.Anthropic, in.Gemini = old.Chat, old.Responses, old.Anthropic, old.Gemini
 						in.Key, in.Headers = old.Key, old.Headers
+						in.KeyName, in.KeyProtocol, in.KeyWeight, in.KeyWeightTenths, in.KeyPlan = old.KeyName, old.KeyProtocol, old.KeyWeight, old.KeyWeightTenths, old.KeyPlan
+						if old.BaseAPI != "" {
+							in.BaseAPI = old.BaseAPI
+						}
 					}
 				}
 				// the editor's picks are made from the list it shows: a
