@@ -77,7 +77,7 @@ window.importAppRow = function importAppRow(ia, s, it, recount, boxes) {
 // appIcon is an import source's logo; Claude Code, Codex, OpenCode and
 // Antigravity's CLI have their marks among the vendor icons rather than an
 // app tile of their own.
-const appIcon = (id) => "icons/" + ({ "claude-code": "claudecode-color.svg", codex: "codex-color.svg", opencode: "opencode.svg", agy: "antigravity-color.svg" }[id] || `app-${id}.png`);
+const appIcon = (id) => "icons/" + ({ "claude-code": "claudecode-color.svg", codex: "codex-color.svg", opencode: "opencode.svg", opencode2api: "opencode.svg", agy: "antigravity-color.svg" }[id] || `app-${id}.png`);
 
 window.renderImportApps = function renderImportApps(ia) {
   const ed = el("div", "editor new importapps");

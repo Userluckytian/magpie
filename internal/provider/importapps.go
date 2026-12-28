@@ -89,6 +89,7 @@ var appReaders = []struct {
 	{"claude-code", "Claude Code", claudeSettingsPath, readClaudeSettings, false},
 	{"codex", "Codex", codexConfigPath, readCodexConfig, false},
 	{"opencode", "OpenCode", openCodeAuthPath, readOpenCodeAuth, true},
+	{"opencode2api", "opencode2api", opencode2apiConfigPath, readOpenCode2API, true},
 }
 
 // ImportSources reads every app magpie can import from, as the user asked.

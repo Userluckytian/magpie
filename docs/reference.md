@@ -2731,6 +2731,19 @@ skipped; add the subscription in magpie instead. OpenCode is read only when
 you open the dialog: the Providers page's automatic check leaves it out, as
 the file holds every sign-in OpenCode has. magpie never writes to it.
 
+The same dialog reads opencode2api's own custom providers from its manager's
+`config.json` (`opencode2api-manager` beside `os.UserConfigDir()`, `%APPDATA%`
+on Windows). Only `providers` entries of type `custom` are listed: the
+`openai`, `responses`, `gemini` and `anthropic` protocols map to magpie's
+matching endpoint, the first API key becomes the provider's key and the rest
+its additional keys, a non-empty `allowed_models` becomes the picked models,
+`round_robin` and `failover` become Rotate and In order routing, and a
+non-empty `proxy` is kept. Entries turned off in opencode2api are offered
+unticked; plugin entries, unknown protocols and entries with no key are left
+out (the last two with their reason shown). The file holds plaintext keys, so
+it is read only when you open the dialog, its keys are masked, and importing
+reads it again. magpie never writes to it.
+
 ### How magpie picks an account
 
 When a subscription has several accounts on (Claude Code's or Codex's
