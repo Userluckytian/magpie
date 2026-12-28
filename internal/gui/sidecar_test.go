@@ -105,6 +105,8 @@ type fakeSidecarBr struct {
 	lastModels  []string
 	lastNoMod   bool
 	lastMatch   []string
+	noModFlag   map[string]bool
+	matchFlag   map[string][]string
 }
 
 func (b *fakeSidecarBr) Reconcile(ctx context.Context) error { return nil }
@@ -129,6 +131,9 @@ func (b *fakeSidecarBr) SetModelExposure(id string, models []string, noModels bo
 	return out, nil
 }
 func (b *fakeSidecarBr) ExposedModelsFor(id string) []string { return b.exposed[id] }
+func (b *fakeSidecarBr) ModelExposureFlags(id string) (bool, []string) {
+	return b.noModFlag[id], b.matchFlag[id]
+}
 
 func newTestSidecarController() (*sidecarController, *fakeSidecarMgr, *fakeSidecarBr) {
 	mgr := &fakeSidecarMgr{
@@ -394,6 +399,9 @@ func TestSidecarModelsRouteAndExposureFields(t *testing.T) {
 	}
 	if byID["p2"]["configEditable"] != true {
 		t.Fatalf("p2 must default to configEditable=true, got %v", byID["p2"]["configEditable"])
+	}
+	if hr["exposedNoModels"] != false || hr["exposedMatch"] == nil {
+		t.Fatalf("exposedNoModels/exposedMatch must be present (match non-nil empty array): %v", hr)
 	}
 	if hr["exposedCount"] != float64(1) || hr["exposedModels"] == nil {
 		t.Fatalf("exposedCount/exposedModels wrong on row: %v", hr)

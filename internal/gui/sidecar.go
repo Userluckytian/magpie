@@ -41,6 +41,7 @@ type sidecarBridge interface {
 	Run(ctx context.Context)
 	SetModelExposure(id string, models []string, noModels bool, match []string) ([]string, error)
 	ExposedModelsFor(id string) []string
+	ModelExposureFlags(id string) (bool, []string)
 }
 
 type sidecarController struct {
@@ -153,24 +154,26 @@ func sidecarRouteTable(mux *http.ServeMux, get func() *sidecarController) {
 }
 
 type sidecarRow struct {
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	Version        string   `json:"version"`
-	Kind           string   `json:"kind"`
-	State          string   `json:"state"`
-	Port           int      `json:"port"`
-	BaseURL        string   `json:"baseUrl,omitempty"`
-	PanelURL       string   `json:"panelUrl,omitempty"`
-	PanelAvailable bool     `json:"panelAvailable"`
-	ErrorCode      string   `json:"errorCode,omitempty"`
-	Detail         string   `json:"detail,omitempty"`
-	EnabledByUser  bool     `json:"enabledByUser"`
-	Models         []string `json:"models,omitempty"`
-	ModelsError    string   `json:"modelsError,omitempty"`
-	ProviderID     string   `json:"providerId,omitempty"`
-	ConfigEditable bool     `json:"configEditable"`
-	ExposedModels  []string `json:"exposedModels"`
-	ExposedCount   int      `json:"exposedCount"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Version         string   `json:"version"`
+	Kind            string   `json:"kind"`
+	State           string   `json:"state"`
+	Port            int      `json:"port"`
+	BaseURL         string   `json:"baseUrl,omitempty"`
+	PanelURL        string   `json:"panelUrl,omitempty"`
+	PanelAvailable  bool     `json:"panelAvailable"`
+	ErrorCode       string   `json:"errorCode,omitempty"`
+	Detail          string   `json:"detail,omitempty"`
+	EnabledByUser   bool     `json:"enabledByUser"`
+	Models          []string `json:"models,omitempty"`
+	ModelsError     string   `json:"modelsError,omitempty"`
+	ProviderID      string   `json:"providerId,omitempty"`
+	ConfigEditable  bool     `json:"configEditable"`
+	ExposedModels   []string `json:"exposedModels"`
+	ExposedCount    int      `json:"exposedCount"`
+	ExposedNoModels bool     `json:"exposedNoModels"`
+	ExposedMatch    []string `json:"exposedMatch"`
 }
 
 func (c *sidecarController) failedInit(w http.ResponseWriter) bool {
@@ -197,6 +200,10 @@ func (c *sidecarController) handleList(w http.ResponseWriter, r *http.Request) {
 		if exp == nil {
 			exp = []string{}
 		}
+		exNo, exMatch := c.bridge.ModelExposureFlags(s.ID)
+		if exMatch == nil {
+			exMatch = []string{}
+		}
 		rows = append(rows, sidecarRow{
 			ID: s.ID, Name: s.Name, Version: s.Version, Kind: kind, State: s.State,
 			Port: s.Port, BaseURL: s.BaseURL, PanelURL: s.PanelURL,
@@ -204,6 +211,7 @@ func (c *sidecarController) handleList(w http.ResponseWriter, r *http.Request) {
 			ErrorCode:      s.ErrorCode, Detail: s.Detail, EnabledByUser: s.EnabledByUser,
 			Models: st.Models, ModelsError: st.ModelsError, ProviderID: st.ProviderID,
 			ConfigEditable: c.mgr.ConfigEditable(s.ID), ExposedModels: exp, ExposedCount: len(exp),
+			ExposedNoModels: exNo, ExposedMatch: exMatch,
 		})
 	}
 	writeJSON(w, map[string]any{"pluginsDir": c.mgr.PluginsDir(), "plugins": rows})

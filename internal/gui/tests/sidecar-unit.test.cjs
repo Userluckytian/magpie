@@ -39,3 +39,11 @@ test("sidecar group fold defaults to expanded and exposure pair is consistent", 
   assert.deepEqual(m.exposurePair({}), { exposed: 0, total: 0 });
   assert.deepEqual(m.exposurePair(null), { exposed: 0, total: 0 });
 });
+
+test("buildExposurePayload covers subset, select-none, match-only and token cleanup", async () => {
+  const m = await import("../assets/sidecar.js");
+  assert.deepEqual(m.buildExposurePayload("h", [" m2 ", "m1", "m2", ""], ""), { id: "h", models: ["m2", "m1"], noModels: false, match: [] });
+  assert.deepEqual(m.buildExposurePayload("h", [], ""), { id: "h", models: [], noModels: true, match: [] }, "empty picks with no pattern means NoModels");
+  assert.deepEqual(m.buildExposurePayload("h", [], " m*,  gpt-*  "), { id: "h", models: [], noModels: false, match: ["m*", "gpt-*"] }, "match-only is not select-none");
+  assert.deepEqual(m.buildExposurePayload("h", ["a"], "m*,m*"), { id: "h", models: ["a"], noModels: false, match: ["m*"] }, "match deduped");
+});

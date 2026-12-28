@@ -23,7 +23,7 @@ Nothing in this subsystem is registered in `plugins.json`, `plugins.yml`,
 | External process matching | Detect another host's `--provider-serve` process whose command line references this plugin directory (path boundary on directory prefix, exact `--provider-serve` field token); list processes via `proc.List` (Windows native Toolhelp, no PowerShell child process) | [`external.go`](../../internal/sidecarhost/external.go) (`findExternal`, `matchExternal`), [`list.go`](../../internal/proc/list.go) |
 | Provider bridge | Classify `chat` vs `service`; fetch `/v1/models` through a `Proxy: nil` transport whose dial is wrapped with `netguard.Dial` and whose client uses `redirect.Keep` (`redirect.Keyed` for injected clients, so Bearer tokens never follow cross-port redirects); apply C-compatible model whitelist filtering; upsert custom OpenAI `Provider` rows with `sp-` IDs; track `autoOff` state in a dedicated state file; never touch unowned user providers | [`bridge.go`](../../internal/sidecarbridge/bridge.go) (`Bridge`, `New`, `Reconcile`, `Run`, `FilterModels`, `BridgeProviderID`) |
 | GUI API, lifecycle and panel URL | Own the GUI singleton manager/bridge (resolved lazily on the first sidecar API request so route registration starts no goroutines), register the `/api/sidecar*` routes on `providerRoutes`' mux, close owned processes in `OnShutdown` before version-handover return, derive safe loopback panel URLs server-side | [`sidecar.go`](../../internal/gui/sidecar.go) (`sidecarController`, `sidecarRoutes`, `globalSidecarController`, `shutdownSidecars`, `buildSidecarPanelURL`), [`providers.go`](../../internal/gui/providers.go), [`app.go`](../../internal/gui/app.go) |
-| Providers-page section | Render the Sidecar block into static `<div id="sidecarHost" hidden>` via `modDraw` lazy `import("./sidecar.js")`; directory input, Start/Stop, private JSON editor and 🌐 button; single 4s interval paused while `document.hidden` | [`sidecar.js`](../../internal/gui/assets/sidecar.js), [`index.html`](../../internal/gui/assets/index.html), [`app.js`](../../internal/gui/assets/app.js) |
+| Plugins › Installed Sidecar group | `plugininstalled.js` mounts singleton `<div id="sidecarInstalledHost">` into `out` for `replaceKeeping` on all Installed branches (error/skeleton/empty npm/normal npm) and lazy `import("./sidecar.js")` calls `mountSidecarGroup`; foldable group header, directory Save/Refresh, compact Qoder-style cards, private JSON editor (read-only when `configEditable=false`), model exposure panel and 🌐 button; single 4s interval paused while `document.hidden` | [`plugininstalled.js`](../../internal/gui/assets/plugininstalled.js), [`sidecar.js`](../../internal/gui/assets/sidecar.js) |
 
 State files in `appdir.Config()`:
 
@@ -192,7 +192,7 @@ new random token, while user `Proxy` and `Models` picks survive.
 
 ## GUI API routes and panel opening
 
-All seven routes are registered with literal `mux.HandleFunc` patterns in
+All eight routes are registered with literal `mux.HandleFunc` patterns in
 [`sidecar.go`](../../internal/gui/sidecar.go) via `providerRoutes` and listed
 in `notYet` in [`settings_parity_test.go`](../../internal/cli/settings_parity_test.go)
 (guarded by `TestEveryRouteIsNamedForTheCLI` in
@@ -206,13 +206,14 @@ cross-site fetches) and `appPageOnly` (window name header plus
 
 | Route | Request body / query | Behavior & errors |
 | --- | --- | --- |
-| `GET /api/sidecars` | none | `200 {pluginsDir, plugins: [...]}` from in-memory snapshots merged with bridge `Status` (`kind`, `models`, `modelsError`, `providerId`). `panelAvailable` is true iff running with non-empty panel base URL. No tokens, no private map. |
+| `GET /api/sidecars` | none | `200 {pluginsDir, plugins: [...]}` from in-memory snapshots merged with bridge `Status` (`kind`, `models`, `modelsError`, `providerId`) plus `configEditable` (`Manager.ConfigEditable`, same rule as `SavePrivateConfig`), `exposedModels` (effective models exposed to magpie after user picks), `exposedCount`, `exposedNoModels` and `exposedMatch` (non-nil arrays/bools serialized). `panelAvailable` is true iff running with non-empty panel base URL. No tokens, no private map. |
 | `POST /api/sidecar/dir` | `{dir}` | `Manager.SetDir` (absolute existing directory or `""`); reconciles bridge so old owned providers turn off; **never spawns** anything. `400 invalid_dir` on bad path. |
 | `POST /api/sidecar/start` | `{id}` | Calls `Manager.Start`; returns `starting`/`running` snapshot immediately. `409 port_conflict`, `409 external_running`, or `400 start_failed` on failure. |
 | `POST /api/sidecar/stop` | `{id}` | Calls `Manager.Stop` (bounded wait for owned tree exit); returns `stopped` snapshot. |
 | `GET /api/sidecar/config` | `?id=` | Returns `{id, private}` (the plugin's `provider_private_configs`) for the on-demand editor; `404 unknown_plugin`. May contain plugin's own keys — only called after explicit user click on Edit. |
 | `POST /api/sidecar/config` | `{id, private}` | Body limited to 1 MiB; calls `Manager.SavePrivateConfig`; `403 readonly_dir` for Program Files / read-only roots, `400 save_failed` for write/read errors. |
 | `POST /api/sidecar/open-panel` | `{id}` | Rejects presence of any `url` field with `400 url_not_allowed`. Derives loopback URL server-side and returns `200 {url}`. Returns `409 panel_unavailable` when stopped, no panel configured, or `panel_url` is unsafe/non-loopback. |
+| `POST /api/sidecar/models` | `{id, models, noModels, match}` | Only updates a bridge-owned provider's model exposure (`Models`, `NoModels`, `Match`, clearing `BestInFamily`/`FreeOnly`) via `Bridge.SetModelExposure` under bridge `mu` with `provider.SavePicks` and `provider.Changed()`, never touching `Chat`/`Key`/`Headers`/`Proxy`/`Routing`/`Fallback`/`Off` and never writing plugin `provider.json`. `404 unknown_plugin` for unknown sidecar, `409 provider_not_owned` for unowned (`ErrNotOwned`), `400` on bad body/save error. Returns `200 {ok:true, exposedModels, exposedCount}` and `Notify()`s bridge. |
 
 `buildSidecarPanelURL` requires the plugin to be running and uses
 `Manifest.PanelBaseURL` in priority order:
@@ -246,20 +247,68 @@ machine — cross-machine panel proxying is intentionally not part of MVP.
 
 ## GUI budgets, lifecycle and translations
 
-- `index.html` contains one static empty `<div id="sidecarHost" hidden></div>`
-  inside `#view-providers` after `#excluded` (zero script bytes, no hardcoded
-  text). `app.js` adds a single `modDraw("renderSidecarHost", () =>
-  import("./sidecar.js"), () => renderSidecarHost(), statusErr)` line at the
-  end of `renderProviders`. Measured `codeBytes` delta vs plan baseline is
-  **+100 B** on `app.js` and **+100 B** on core total (limits: ≤400 B and
-  ≤600 B; `core_budget_test.go` constants untouched, `TestCoreScriptBudget`
-  passes). `moduleMap` in `api.go` walks `staticFS()` automatically, so
-  `sidecar.js` is hashed and served without a list edit.
-- `sidecar.js` renders its own card and rows inside `#sidecarHost` and never
-  modifies `#providers` or `#offProviders`. Polling uses one module-level
-  interval (4 s) that returns immediately when `document.hidden` or the host
-  node is disconnected. Row DOM is redrawn only when the serialized plugin
-  list changed, so input focus and the open editor textarea survive polls.
+- `index.html` and `app.js` contain **no** Sidecar markup or `modDraw` mount on
+  Providers (`app.js` net one line removed vs MVP, `codeBytes` strictly lower
+  than baseline; `core_budget_test.go` constants untouched). The only mount
+  is inside lazy-loaded `plugininstalled.js` (itself dynamically imported by
+  `plugins.js` and excluded from `<script src>` core scripts), which lazy
+  `import("./sidecar.js")`s. `moduleMap` in `api.go` walks `staticFS()`
+  automatically, so `sidecar.js` is hashed and served without a list edit.
+- Group container is a module-level singleton node passed inside `out` to
+  `replaceKeeping` on every Installed branch (`!mine`, `!es.length`, error
+  and normal), so npm kind/source filtering or redraws never detach it or
+  lose directory input drafts. Row DOM is redrawn only when serialized list
+  JSON changes; single shared private-config editor (`.sc-editor`) and model
+  exposure panel (`.sc-exp-panel`) live outside `.sc-list` so row redraws and
+  the 4 s background poll never clobber open drafts. Group fold state is
+  persisted in `localStorage` under `magpie.sidecarGroupCollapsed`
+  (`groupCollapsedFromStored`: `"1"` = folded, default expanded). Group poll
+  uses one module-level interval (4 s) returning immediately when
+  `document.hidden` or `#sidecarInstalledHost` is disconnected.
+
+## Model exposure layers and Installed card interactions
+
+Three distinct model-filter layers must not be conflated:
+
+1. **Upstream plugin whitelist** (`provider.json` top-level `expose_all` /
+   `exposed_models`): applied by `sidecarbridge.FilterModels` with C's
+   `filterAllowed` semantics (`ExposeAll` or empty `ExposedModels` passes all).
+   magpie reads it into bridge `Status.Models` (`row.models` on
+   `/api/sidecars`); magpie **never writes** these top-level fields (and B
+   under Program Files is read-only).
+2. **Bridge `chat` vs `service` classification**: still uses upstream
+   `FilterModels` results (empty or sole `"echo"` → `service`). It **never**
+   uses user `Provider.Models` picks, so selecting zero models in magpie does
+   not reclassify a chat plugin to service or stop its process / panel.
+3. **User exposure picks in magpie** (`Provider.Models`, `NoModels`,
+   `Match` via official `provider.SavePicks` normalization): stored in
+   magpie's own config dir, preserved across sidecar token/port rotations by
+   `Bridge.Reconcile`, and editable from the card's `Exposed models` panel
+   through `POST /api/sidecar/models`. `SetModelExposure` runs under bridge
+   `mu` (serialized with `Reconcile`) and clears conflicting
+   `FreeOnly`/`BestInFamily`; empty `models` with empty `match` sets
+   `NoModels=true` (official semantics: empty `Models` without `NoModels`
+   would fall back to vendor list). `Bridge.ExposedModelsFor` evaluates
+   effective exposed models with official `p.ExposedOf` over upstream
+   `Status.Models`; `Bridge.ModelExposureFlags` returns saved `NoModels` and
+   `Match` so the panel restores exact state.
+
+Default exposure policy (user-confirmed 2026-12-28): **keep upstream whitelist
+full on first bridge** (initial `Provider.Models` = upstream `FilterModels`
+list, same as C); the card sub-line shows `Running · exposed/upstream` and the
+`Exposed models` panel lets the user narrow anytime (`Select all`,
+`Select none`, `Restore plugin defaults`, case-insensitive search that keeps
+hidden selections, and glob/`re:` `Match` patterns separated by commas or
+spaces). Pure service rows never show an `Exposed models` button.
+
+Compact card interactions: `Start`/`Stop` (`isActiveState` includes
+`need_config`), 🌐 (`api("sidecar/open-panel")` then `api("open")`), `View
+provider →` (only for `chat` rows with `providerId`: calls `window.show("providers")`
+and uses a 3 s `MutationObserver` watch to apply `.sc-flash` highlight onto the
+live `.row.provider[data-id=...]` node across Providers' multi-pass initial
+redraws), and `Edit` (`Details`/private config editor; when `configEditable`
+is false, textarea `readOnly` and Save disabled with the read-only notice).
+
 - GUI-visible strings use `t()` with keys in core `i18n.js` under `zh`,
   `zh-TW`, `ja`, `de` and `ko`. New keys are unique across both `i18n.js` and
   every `assets/plugins/*/i18n.js` (a first draft key `"Open control panel"`
@@ -314,18 +363,6 @@ Operating rules to keep private payloads out of remote history:
    untrack files already committed and does not block `git add -f`. Before a
    push, verify `git ls-files local-sidecars sidecars` is empty and check
    `git ls-files` has no entries under private plugin payload paths.
-- The Sidecar card is **collapsed by default on first visit**: a single slim
-  fold header button (`.sc-fold`, native `fold` styling, `aria-expanded`,
-  `aria-controls="sidecarBody"`) shows the translated `Sidecar plugins` title,
-  live plugin count and a rotated arrow. Clicking it toggles `.sc-body`
-  visibility only — DOM nodes for the directory input and JSON editor are
-  preserved so unsaved drafts survive folding, and the 4 s background poll
-  keeps refreshing the count. The choice is persisted in browser
-  `localStorage` under `magpie.sidecarCollapsed` (`"0"` = expanded, anything
-  else/absent = collapsed) via `collapsedFromStored` (pure function, unit
-  tested). It introduces zero new i18n keys (reuses `Sidecar plugins` and
-  numeric count) and zero core-script bytes (`app.js`, `index.html`,
-  `i18n.js` untouched).
 ## Verification
 
 Chromium browser test with mocked API routes (`NODE_PATH` pointing at an installed `playwright` package, without adding repo `node_modules`): `node --test internal/gui/tests/sidecar-section.test.cjs` (Chromium only in environments without WebKit).

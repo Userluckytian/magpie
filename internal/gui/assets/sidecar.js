@@ -32,6 +32,13 @@ export function exposurePair(row) {
   return { exposed, total };
 }
 
+export function buildExposurePayload(id, selectedIds, matchText) {
+  const models = [...new Set((selectedIds || []).map((x) => String(x).trim()).filter(Boolean))];
+  const match = [...new Set(String(matchText || "").split(/[,\s]+/).map((x) => x.trim()).filter(Boolean))];
+  const none = models.length === 0 && match.length === 0;
+  return { id, models: none ? [] : models, noModels: none, match };
+}
+
 const GROUP_FOLD_KEY = "magpie.sidecarGroupCollapsed";
 
 const GLOBE_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c3 3 3 15 0 18-3-3-3-15 0-18z"/></svg>';
@@ -39,6 +46,8 @@ const GLOBE_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" 
 let lastListJSON = "";
 let editingId = "";
 let pollerStarted = false;
+let expOpenId = "";
+let expDraft = null;
 
 function make(tag, cls, text) {
   const d = document.createElement(tag);
@@ -107,6 +116,179 @@ function applyGroupFold(card, collapsed) {
   if (arrow) arrow.style.transform = collapsed ? "" : "rotate(90deg)";
 }
 
+function buildExposurePanelShell(card) {
+  const panel = make("div", "sc-exp-panel");
+  panel.hidden = true;
+  panel.style.marginTop = "8px";
+  panel.style.padding = "10px";
+  panel.style.border = "1px solid var(--border, rgba(128,128,128,.28))";
+  panel.style.borderRadius = "8px";
+
+  const head = make("div", "sc-exp-head");
+  head.style.display = "flex";
+  head.style.alignItems = "center";
+  head.style.justifyContent = "space-between";
+  const title = make("span", "sc-exp-title", "");
+  title.style.fontWeight = "600";
+  const closeBtn = make("button", "text sc-exp-close", t("Close"));
+  closeBtn.type = "button";
+  closeBtn.onclick = () => closeExposurePanel(card);
+  head.append(title, closeBtn);
+
+  const summary = make("div", "sub sc-exp-summary", "");
+  summary.style.marginTop = "4px";
+
+  const bar = make("div", "sc-exp-bar");
+  bar.style.display = "flex";
+  bar.style.flexWrap = "wrap";
+  bar.style.gap = "6px";
+  bar.style.alignItems = "center";
+  bar.style.marginTop = "6px";
+  const search = make("input", "sc-exp-search");
+  search.type = "text";
+  search.placeholder = t("Search models");
+  search.style.flex = "1";
+  search.style.minWidth = "140px";
+  const allBtn = make("button", "text sc-exp-all", t("Select all"));
+  allBtn.type = "button";
+  const noneBtn = make("button", "text sc-exp-none", t("Select none"));
+  noneBtn.type = "button";
+  const resetBtn = make("button", "text sc-exp-reset", t("Restore plugin defaults"));
+  resetBtn.type = "button";
+  bar.append(search, allBtn, noneBtn, resetBtn);
+
+  const matchInput = make("input", "sc-exp-match");
+  matchInput.type = "text";
+  matchInput.placeholder = "gpt-*, claude-*";
+  matchInput.style.width = "100%";
+  matchInput.style.marginTop = "8px";
+  matchInput.setAttribute("aria-label", t("Match models by pattern"));
+  matchInput.title = t("Match models by pattern");
+
+  const items = make("div", "sc-exp-items");
+  items.style.maxHeight = "220px";
+  items.style.overflowY = "auto";
+  items.style.marginTop = "8px";
+
+  const foot = make("div", "sc-exp-foot");
+  foot.style.display = "flex";
+  foot.style.gap = "8px";
+  foot.style.marginTop = "8px";
+  const saveBtn = make("button", "text primary sc-exp-save", t("Save"));
+  saveBtn.type = "button";
+  const cancelBtn = make("button", "text sc-exp-cancel", t("Cancel"));
+  cancelBtn.type = "button";
+  foot.append(saveBtn, cancelBtn);
+
+  search.oninput = () => {
+    if (!expDraft) return;
+    expDraft.search = search.value;
+    renderExposureItems(panel);
+  };
+  allBtn.onclick = () => {
+    if (!expDraft) return;
+    expDraft.selected = new Set(expDraft.avail);
+    renderExposureItems(panel);
+  };
+  noneBtn.onclick = () => {
+    if (!expDraft) return;
+    expDraft.selected = new Set();
+    renderExposureItems(panel);
+  };
+  resetBtn.onclick = () => {
+    if (!expDraft) return;
+    expDraft.selected = new Set(expDraft.avail);
+    expDraft.matchText = "";
+    matchInput.value = "";
+    expDraft.search = "";
+    search.value = "";
+    renderExposureItems(panel);
+  };
+  matchInput.oninput = () => {
+    if (!expDraft) return;
+    expDraft.matchText = matchInput.value;
+  };
+  saveBtn.onclick = async () => {
+    if (!expDraft || saveBtn.disabled) return;
+    const payload = buildExposurePayload(expDraft.id, Array.from(expDraft.selected), expDraft.matchText);
+    saveBtn.disabled = true;
+    try {
+      await api("sidecar/models", payload);
+      closeExposurePanel(card);
+      setMsg(card, "", false);
+      await refreshSidecars(card, false);
+    } catch (err) {
+      setMsg(card, errorText(err), true);
+      saveBtn.disabled = false;
+    }
+  };
+  cancelBtn.onclick = () => closeExposurePanel(card);
+
+  panel.append(head, summary, bar, matchInput, items, foot);
+  return panel;
+}
+
+function renderExposureItems(panel) {
+  if (!expDraft) return;
+  const q = (expDraft.search || "").trim().toLowerCase();
+  const wrap = panel.querySelector(".sc-exp-items");
+  wrap.replaceChildren();
+  for (const id of expDraft.avail) {
+    if (q && !id.toLowerCase().includes(q)) continue;
+    const lab = make("label", "sc-exp-item");
+    lab.style.display = "flex";
+    lab.style.alignItems = "center";
+    lab.style.gap = "8px";
+    lab.style.padding = "3px 0";
+    const cb = make("input", "sc-exp-cb");
+    cb.type = "checkbox";
+    cb.dataset.mid = id;
+    cb.checked = expDraft.selected.has(id);
+    cb.onchange = () => {
+      if (!expDraft) return;
+      if (cb.checked) expDraft.selected.add(id); else expDraft.selected.delete(id);
+      const sum = panel.querySelector(".sc-exp-summary");
+      if (sum) sum.textContent = expDraft.selected.size + "/" + expDraft.avail.length;
+    };
+    lab.append(cb, make("span", "", id));
+    wrap.append(lab);
+  }
+  const sum = panel.querySelector(".sc-exp-summary");
+  if (sum) sum.textContent = expDraft.selected.size + "/" + expDraft.avail.length;
+}
+
+function toggleExposurePanel(card, p) {
+  const panel = card.querySelector(".sc-exp-panel");
+  if (expOpenId === p.id && !panel.hidden) {
+    closeExposurePanel(card);
+    return;
+  }
+  const avail = Array.isArray(p.models) ? p.models.slice() : [];
+  const shown = Array.isArray(p.exposedModels) ? p.exposedModels : avail;
+  const sel = p.exposedNoModels ? [] : shown.filter((m) => avail.includes(m));
+  expOpenId = p.id;
+  expDraft = { id: p.id, avail, selected: new Set(sel), matchText: Array.isArray(p.exposedMatch) ? p.exposedMatch.join(", ") : "", search: "" };
+  panel.querySelector(".sc-exp-title").textContent = (p.name || p.id) + " · " + t("Exposed models");
+  panel.querySelector(".sc-exp-search").placeholder = t("Search models");
+  panel.querySelector(".sc-exp-search").value = "";
+  panel.querySelector(".sc-exp-all").textContent = t("Select all");
+  panel.querySelector(".sc-exp-none").textContent = t("Select none");
+  panel.querySelector(".sc-exp-reset").textContent = t("Restore plugin defaults");
+  panel.querySelector(".sc-exp-match").value = expDraft.matchText;
+  panel.querySelector(".sc-exp-save").textContent = t("Save");
+  panel.querySelector(".sc-exp-save").disabled = false;
+  panel.querySelector(".sc-exp-cancel").textContent = t("Cancel");
+  panel.hidden = false;
+  renderExposureItems(panel);
+}
+
+function closeExposurePanel(card) {
+  expOpenId = "";
+  expDraft = null;
+  const panel = card && card.querySelector(".sc-exp-panel");
+  if (panel) panel.hidden = true;
+}
+
 function buildSkeleton(host) {
   host.replaceChildren();
   host.style.marginTop = "16px";
@@ -172,6 +354,7 @@ function buildSkeleton(host) {
       await api("sidecar/dir", { dir: input.value.trim() });
       input.dataset.dirty = "";
       editingId = "";
+      closeExposurePanel(card);
       card.querySelector(".sc-editor").hidden = true;
       setMsg(card, "", false);
       await refreshSidecars(card, true);
@@ -258,7 +441,8 @@ function buildSkeleton(host) {
     }
   };
 
-  body.append(note, dirRow, msg, list, ed);
+  const expPanel = buildExposurePanelShell(card);
+  body.append(note, dirRow, msg, list, expPanel, ed);
   card.append(foldBtn, body);
   host.append(card);
   applyGroupFold(card, loadGroupCollapsed());
@@ -450,6 +634,16 @@ function drawRows(card, plugins, force) {
         try { await gotoSidecarProvider(p); } finally { bGo.disabled = false; }
       };
       acts.append(bGo);
+    }
+
+    if (p.kind === "chat" && p.state === "running" && p.providerId && Array.isArray(p.models) && p.models.length > 0) {
+      const bExp = make("button", "text sc-exp-btn", t("Exposed models"));
+      bExp.type = "button";
+      bExp.onclick = (ev) => {
+        ev.stopPropagation();
+        toggleExposurePanel(card, p);
+      };
+      acts.append(bExp);
     }
 
     const bCfg = make("button", "text sc-edit", t("Edit"));

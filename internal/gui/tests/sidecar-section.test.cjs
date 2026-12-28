@@ -11,7 +11,7 @@ const PANEL_URL = "http://127.0.0.1:58123/?gateway=http%3A%2F%2F127.0.0.1%3A1342
 
 function sidecarRows() {
   return [
-    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1"], configEditable: false, exposedCount: 1, exposedModels: ["m1"], providerId: "sp-hermes" },
+    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1", "m2", "m3"], configEditable: false, exposedCount: 2, exposedModels: ["m1", "m3"], exposedNoModels: false, exposedMatch: [], providerId: "sp-hermes" },
     { id: "viggle", name: "Viggle Farm", version: "1.0", kind: "service", state: "running", port: 58124, baseUrl: "http://127.0.0.1:58124", panelUrl: "http://127.0.0.1:58124/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },
     { id: "off-p", name: "Off Pool", version: "1.0", kind: "chat", state: "stopped", port: 0, panelAvailable: false, enabledByUser: false, configEditable: true, exposedCount: 0, exposedModels: [] },
     { id: "nc-p", name: "Need Config P", version: "1.0", kind: "chat", state: "need_config", port: 58125, baseUrl: "http://127.0.0.1:58125", panelUrl: "http://127.0.0.1:58125/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },
@@ -41,7 +41,24 @@ function fixture(lang, webMode, npmList) {
     if (url.pathname === "/api/plugin-pages") return json([]);
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/sidecars") return json({ pluginsDir: "D:/fake-sidecars", plugins: rows });
-    if (url.pathname === "/api/sidecar/open-panel") {
+    if (url.pathname === "/api/sidecar/models") {
+      const body = request.postDataJSON();
+      calls.push({ path: "/api/sidecar/models", body });
+      const r = rows.find((x) => x.id === body.id);
+      if (!r) return json({ error: "unknown_plugin", code: "unknown_plugin" }, 404);
+      const chosen = new Set(body.models || []);
+      for (const pat of (body.match || [])) {
+        if (pat.includes("*")) {
+          const needle = pat.replace(/\*/g, "");
+          for (const id of r.models) if (id.includes(needle)) chosen.add(id);
+        }
+      }
+      r.exposedModels = body.noModels ? [] : r.models.filter((id) => chosen.has(id));
+      r.exposedCount = r.exposedModels.length;
+      r.exposedNoModels = !!body.noModels;
+      r.exposedMatch = body.match || [];
+      return json({ ok: true, exposedModels: r.exposedModels, exposedCount: r.exposedCount });
+    }    if (url.pathname === "/api/sidecar/open-panel") {
       const body = request.postDataJSON();
       calls.push({ path: "/api/sidecar/open-panel", body });
       if (!body || body.id !== "hermes") return json({ error: "panel_unavailable", code: "panel_unavailable" }, 409);
@@ -243,4 +260,92 @@ test("chromium: Sidecar globe opens a new tab in magpie web mode from Installed 
   const opened = await page.evaluate(() => window.__openedUrls);
   assert.deepEqual(opened, [PANEL_URL], "web mode opens returned loopback URL in a new tab");
   assert(!f.calls.some((c) => c.path === "/api/open"), "web mode uses window.open instead of backend /api/open");
+});
+
+test("chromium: Sidecar exposure panel edits picks, search/draft survive polls and fold, saves modes", { timeout: 90000 }, async (t) => {
+  const browser = await chromium.launch(browserOpts());
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 950 }, reducedMotion: "reduce" });
+  const page = await ctx.newPage(), f = fixture("en", false, []), errors = [];
+  t.after(() => ctx.close());
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => { localStorage.setItem("magpie.pluginTab", "installed"); });
+  await page.route("**/*", f.route);
+  await page.goto("http://magpie.test/?view=plugins");
+
+  const hermesRow = page.locator('#sidecarInstalledHost .sc-row[data-id="hermes"]');
+  await page.waitForSelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-exp-btn');
+  assert((await hermesRow.locator(".sc-sub-text").innerText()).includes("2/3"), "initial sub shows 2/3 exposed vs upstream");
+  assert.equal(await page.locator('#sidecarInstalledHost .sc-row[data-id="viggle"] .sc-exp-btn').count(), 0, "service card has no model exposure panel");
+
+  // Open panel: initial checked m1, m3
+  await hermesRow.locator(".sc-exp-btn").click();
+  const panel = page.locator("#sidecarInstalledHost .sc-exp-panel");
+  assert.equal(await panel.isVisible(), true);
+  assert.equal(await panel.locator(".sc-exp-cb").count(), 3);
+  const cbOf = (mid) => panel.locator(`.sc-exp-cb[data-mid="${mid}"]`);
+  assert.equal(await cbOf("m1").isChecked(), true);
+  assert.equal(await cbOf("m2").isChecked(), false);
+  assert.equal(await cbOf("m3").isChecked(), true);
+
+  // Search filters visible items but keeps hidden picks when toggling
+  await panel.locator(".sc-exp-search").fill("m2");
+  assert.equal(await panel.locator(".sc-exp-item:visible").count(), 1, "search shows only m2 row");
+  await cbOf("m2").check();
+  await panel.locator(".sc-exp-search").fill("");
+  assert.equal(await cbOf("m1").isChecked() && await cbOf("m2").isChecked() && await cbOf("m3").isChecked(), true, "hidden m1 stayed selected while checking m2");
+
+  // Leave only m1 selected; poll and group fold must not clobber draft
+  await cbOf("m2").uncheck();
+  await cbOf("m3").uncheck();
+  await page.waitForTimeout(4200);
+  assert.equal(await cbOf("m1").isChecked(), true, "poll kept m1 draft");
+  assert.equal(await cbOf("m2").isChecked() || await cbOf("m3").isChecked(), false, "poll kept m2/m3 unchecked draft");
+  await page.locator("#sidecarInstalledHost .sc-group-fold").click();
+  await page.locator("#sidecarInstalledHost .sc-group-fold").click();
+  assert.equal(await cbOf("m1").isChecked() && !(await cbOf("m2").isChecked()), true, "group fold kept draft");
+
+  // Save subset
+  await panel.locator(".sc-exp-save").click();
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("1/3"));
+  const subsetCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
+  assert.deepEqual(subsetCall.models, ["m1"]);
+  assert.equal(subsetCall.noModels, false);
+
+  // Select none saves noModels:true and keeps row running
+  await hermesRow.locator(".sc-exp-btn").click();
+  await panel.locator(".sc-exp-none").click();
+  await panel.locator(".sc-exp-save").click();
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("0/3"));
+  const noneCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
+  assert.equal(noneCall.noModels, true);
+  assert.equal(noneCall.models.length, 0);
+  assert((await hermesRow.locator(".sc-sub-text").innerText()).includes(await page.evaluate(() => t("Running"))), "select none keeps plugin running label");
+
+  // Restore plugin defaults re-checks all and clears match
+  await hermesRow.locator(".sc-exp-btn").click();
+  await panel.locator(".sc-exp-reset").click();
+  assert.equal(await cbOf("m1").isChecked() && await cbOf("m2").isChecked() && await cbOf("m3").isChecked(), true, "reset checks all upstream models");
+  await panel.locator(".sc-exp-save").click();
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("3/3"));
+  const defCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
+  assert.equal(defCall.models.length, 3);
+  assert.equal(defCall.noModels, false);
+
+  // Match-only payload (no boxes ticked + match pattern -> noModels false)
+  await hermesRow.locator(".sc-exp-btn").click();
+  await panel.locator(".sc-exp-none").click();
+  await panel.locator(".sc-exp-match").fill("m*");
+  await panel.locator(".sc-exp-save").click();
+  for (let i = 0; i < 40; i++) {
+    const last = f.calls.filter((c) => c.path === "/api/sidecar/models").pop();
+    if (last && Array.isArray(last.body.match) && last.body.match[0] === "m*") break;
+    await page.waitForTimeout(50);
+  }
+  const matchCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
+  assert.equal(matchCall.noModels, false, "match-only save must not set noModels");
+  assert.deepEqual(matchCall.match, ["m*"]);
+
+  assert.deepEqual(errors, [], "no page errors");
 });

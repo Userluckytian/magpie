@@ -156,6 +156,9 @@ func TestBridgeSetModelExposureMatchAndClearsConflictingFlags(t *testing.T) {
 	if !slices.Equal(got, []string{"m1", "m3"}) {
 		t.Fatalf("Models + Match union expected [m1 m3], got %v", got)
 	}
+	if nm, m := b.ModelExposureFlags("p"); nm || !slices.Equal(m, []string{"m3*"}) {
+		t.Fatalf("ModelExposureFlags after save got noModels=%v match=%v", nm, m)
+	}
 	p2, _ := findByID(provID)
 	if p2.FreeOnly || p2.BestInFamily {
 		t.Fatalf("explicit exposure picks must clear FreeOnly/BestInFamily: %+v", p2)
