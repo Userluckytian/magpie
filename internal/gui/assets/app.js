@@ -6635,6 +6635,7 @@ function renderProviders(quiet) {
   if (pvSel) pvSelBar();
   // the sign-ins magpie leaves alone, drawn by excluded.js
   modDraw("renderExcluded", () => import("./excluded.js"), () => renderExcluded());
+  modDraw("renderSidecarHost", () => import("./sidecar.js"), () => renderSidecarHost(), statusErr);
   renderFileError();
   renderMovable();
   renderProviderDiscovery();
