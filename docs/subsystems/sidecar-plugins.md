@@ -266,35 +266,54 @@ machine — cross-machine panel proxying is intentionally not part of MVP.
   collided with `plugins/library/i18n.js` and was replaced by core-owned
   `"Open sidecar panel"`).
 
-## Local-only plugin privacy and Git hygiene (`custom-dev`)
+## Plugin privacy and what belongs in the repo (`custom-dev`)
 
-External sidecar plugins and their data belong to the local machine only
-(user decision on 2026-12-28: "这些插件我不愿意提交到远程，仅我本地使用").
-They must never enter Git commits or be pushed to `origin`
-(`https://github.com/Userluckytian/magpie.git`):
+Sidecar work has two cleanly separated halves (clarified by the user on
+2026-12-28, superseding an earlier over-broad push ban on `custom-dev`):
 
-- **Reference external paths, never vendor them in**: set `pluginsDir` to an
-  absolute directory outside this repo (e.g. the installed `providers`
-  directory). Runtime state (`sidecar.json`, `sidecar-bridge.json`) already
-  lives in magpie's own config directory (`appdir.Config()`) outside the repo,
-  and `PLUGIN_AUTH_TOKEN` exists only in process memory.
-- **One canonical ignored location inside the repo**: if a local plugin copy,
-  junction/symlink, or local sidecar state file must sit inside the working
-  tree, place it **only** under `/local-sidecars/` (or `/sidecar.local/` /
-  `/sidecar.local.json`). Those exact root-anchored paths are listed in the
-  isolated bottom block of `.gitignore`.
-- **Never ignore or touch official `plugins/`**: `/plugins/` and
-  `/internal/gui/assets/plugins/` hold tracked official magpie plugins; the
-  ignore block never uses bare `plugins/` or `*.exe` patterns.
-- **`.gitignore` limits**: it only stops untracked files from being staged
-  accidentally; it does not untrack anything already committed and never
-  protects `git add -f`. Never use `git add -A` or `git add -f` for plugin
-  folders, and only ever stage explicitly named source/doc files. Before any
-  commit run `git status --short` and `git ls-files local-sidecars` (the latter
-  must print nothing).
-- **Branch boundary**: all sidecar work and issue logs live on local branch
-  `custom-dev` and are never pushed to `origin` or merged into `main` without
-  explicit user instruction.
+- **Framework / spec — tracked and shareable**: the host manager
+  (`internal/sidecarhost/`), provider bridge (`internal/sidecarbridge/`),
+  GUI routes (`internal/gui/sidecar.go`), frontend (`internal/gui/assets/sidecar.js`),
+  their tests and fake child fixture (`internal/sidecarhost/testdata/fakesidecar/`),
+  and this specification. These commits implement the third plugin kind and
+  **may be committed and pushed** (pushing still requires the user's explicit
+  authorization per workflow rules). Anyone else can implement their **own**
+  external `--provider-serve` plugin against this spec without receiving ours.
+- **Real local plugins — private payloads, never committed or pushed**:
+  source trees, compiled binaries, `provider.json` private configs, account
+  pools/cookies/browser profiles, and runtime data of our own local plugins
+  (e.g. `hermes`, `mmxproxy`, the other plugin folders under
+  `D:\Program Files\opencode2api\bin\providers\`). Testing one locally does
+  not make it part of magpie's repository.
+
+Protection layers in the root `.gitignore` (one isolated block at end of file):
+
+- Local plugin container dirs and local sidecar state files:
+  `/local-sidecars/`, `/sidecars/`, `/sidecar.local/`, `/sidecar.local.json`.
+  Prefer pointing `pluginsDir` directly at an external absolute directory
+  outside this repo; if a local copy or link sits inside the repo, put it
+  under `/local-sidecars/` or `/sidecars/`.
+- Exact private plugin IDs (20 names: `buddyhub`, `devin`, `grok`,
+  `flonno2api`, `hermes`, `infinall`, `lobsterai`, `mmxproxy`,
+  `popcraft2api`, `qw2api`, `siftq2api`, `xhx`, `loomy`, `higgsfield`,
+  `viggle`, `lobsterhub`, `runbiosproxy`, `skywork`, `vibex`, `zcode`)
+  anchored at both repo root (`/<id>/`) and official `/plugins/` (`/plugins/<id>/`)
+  so accidentally dropping a private plugin into either place is ignored.
+  None of these 20 names collides with the 16 tracked official `/plugins/`
+  subdirectories (`all`, `budget`, `gateway`, etc.), and root-anchored rules
+  never affect framework packages or `testdata/fakesidecar`.
+
+Operating rules to keep private payloads out of remote history:
+
+1. `custom-dev` itself is **not** under a push ban — only plugin payloads are.
+   Standard workflow rules still apply: never push without explicit user
+   authorization, and keep `main` for official upstream sync only.
+2. Never stage with `git add -A` or force-add (`git add -f`) plugin folders.
+   Stage only explicitly named framework/doc files; review `git status --short`.
+3. `.gitignore` only prevents untracked files from being staged. It does not
+   untrack files already committed and does not block `git add -f`. Before a
+   push, verify `git ls-files local-sidecars sidecars` is empty and check
+   `git ls-files` has no entries under private plugin payload paths.
 ## Verification
 
 Chromium browser test with mocked API routes (`NODE_PATH` pointing at an installed `playwright` package, without adding repo `node_modules`): `node --test internal/gui/tests/sidecar-section.test.cjs` (Chromium only in environments without WebKit).

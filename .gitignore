@@ -18,10 +18,51 @@
 /internal/helperexe/helper.bin
 /internal/helperexe/helper.sum
 
-# custom-dev: local-private external (Sidecar) plugins — never commit or push
-# Official magpie Go plugins live in /plugins/ and are intentionally NOT ignored.
-# Keep real plugin directories outside this repo (reference by absolute path);
-# if a local copy or link must sit inside the repo, place it ONLY under /local-sidecars/.
+# custom-dev: Sidecar framework/spec IS tracked (and pushable when authorized); private plugin payloads are NOT.
+# Real private plugins (source, exes, provider.json private configs, account pools) must never be committed or pushed.
+# Official /plugins/ subdirs and test fixtures (testdata/fakesidecar) are intentionally NOT ignored.
 /local-sidecars/
+/sidecars/
 /sidecar.local/
 /sidecar.local.json
+# Private plugin IDs if placed at repo root or mistakenly dropped into official /plugins/:
+/buddyhub/
+/devin/
+/grok/
+/flonno2api/
+/hermes/
+/infinall/
+/lobsterai/
+/mmxproxy/
+/popcraft2api/
+/qw2api/
+/siftq2api/
+/xhx/
+/loomy/
+/higgsfield/
+/viggle/
+/lobsterhub/
+/runbiosproxy/
+/skywork/
+/vibex/
+/zcode/
+/plugins/buddyhub/
+/plugins/devin/
+/plugins/grok/
+/plugins/flonno2api/
+/plugins/hermes/
+/plugins/infinall/
+/plugins/lobsterai/
+/plugins/mmxproxy/
+/plugins/popcraft2api/
+/plugins/qw2api/
+/plugins/siftq2api/
+/plugins/xhx/
+/plugins/loomy/
+/plugins/higgsfield/
+/plugins/viggle/
+/plugins/lobsterhub/
+/plugins/runbiosproxy/
+/plugins/skywork/
+/plugins/vibex/
+/plugins/zcode/
