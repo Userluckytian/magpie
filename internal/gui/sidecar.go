@@ -15,6 +15,7 @@ import (
 
 	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/sidecarbridge"
 	"github.com/yetone/magpie/internal/sidecarhost"
 )
@@ -42,6 +43,7 @@ type sidecarBridge interface {
 	SetModelExposure(id string, models []string, noModels bool, match []string) ([]string, error)
 	ExposedModelsFor(id string) []string
 	ModelExposureFlags(id string) (bool, []string)
+	OwnedProviderMap() map[string]string
 }
 
 type sidecarController struct {
@@ -90,6 +92,41 @@ var sidecarGlobalState struct {
 	mu   sync.Mutex
 	once sync.Once
 	ctrl *sidecarController
+}
+
+// sidecarOwnedProvidersSnapshot reads bridge-owned providers from an already
+// running controller without ever initializing the global singleton.
+func sidecarOwnedProvidersSnapshot() map[string]string {
+	sidecarGlobalState.mu.Lock()
+	ctrl := sidecarGlobalState.ctrl
+	sidecarGlobalState.mu.Unlock()
+	if ctrl == nil || ctrl.initErr != nil || ctrl.bridge == nil {
+		return nil
+	}
+	return ctrl.bridge.OwnedProviderMap()
+}
+
+// markSidecarProviderJSON tags providerInfo rows owned by bridge without
+// changing provider.Provider or unowned user rows.
+func markSidecarProviderJSON(info *providerJSON, byProv map[string]string) {
+	if info == nil || len(byProv) == 0 {
+		return
+	}
+	if sid, ok := byProv[info.ID]; ok && sid != "" {
+		info.Sidecar = true
+		info.SidecarID = sid
+	}
+}
+
+// sidecarOwnedByProviderID maps bridge-owned provider id -> sidecar id.
+func sidecarOwnedByProviderID() map[string]string {
+	byP := map[string]string{}
+	for sid, pid := range sidecarOwnedProvidersSnapshot() {
+		if pid != "" && sid != "" {
+			byP[pid] = sid
+		}
+	}
+	return byP
 }
 
 func globalSidecarController() *sidecarController {
@@ -174,6 +211,7 @@ type sidecarRow struct {
 	ExposedCount    int      `json:"exposedCount"`
 	ExposedNoModels bool     `json:"exposedNoModels"`
 	ExposedMatch    []string `json:"exposedMatch"`
+	ProviderExists  bool     `json:"providerExists"`
 }
 
 func (c *sidecarController) failedInit(w http.ResponseWriter) bool {
@@ -204,6 +242,12 @@ func (c *sidecarController) handleList(w http.ResponseWriter, r *http.Request) {
 		if exMatch == nil {
 			exMatch = []string{}
 		}
+		provExists := false
+		if st.ProviderID != "" {
+			if _, err := provider.Find(st.ProviderID); err == nil {
+				provExists = true
+			}
+		}
 		rows = append(rows, sidecarRow{
 			ID: s.ID, Name: s.Name, Version: s.Version, Kind: kind, State: s.State,
 			Port: s.Port, BaseURL: s.BaseURL, PanelURL: s.PanelURL,
@@ -211,7 +255,7 @@ func (c *sidecarController) handleList(w http.ResponseWriter, r *http.Request) {
 			ErrorCode:      s.ErrorCode, Detail: s.Detail, EnabledByUser: s.EnabledByUser,
 			Models: st.Models, ModelsError: st.ModelsError, ProviderID: st.ProviderID,
 			ConfigEditable: c.mgr.ConfigEditable(s.ID), ExposedModels: exp, ExposedCount: len(exp),
-			ExposedNoModels: exNo, ExposedMatch: exMatch,
+			ExposedNoModels: exNo, ExposedMatch: exMatch, ProviderExists: provExists,
 		})
 	}
 	writeJSON(w, map[string]any{"pluginsDir": c.mgr.PluginsDir(), "plugins": rows})

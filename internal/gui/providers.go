@@ -219,6 +219,9 @@ func keysApart(listed, on []string, at map[string]int) ([]string, int) {
 type providerJSON struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Sidecar marks a bridge-owned Sidecar model source; SidecarID is its plugin.
+	Sidecar   bool   `json:"sidecar,omitempty"`
+	SidecarID string `json:"sidecarId,omitempty"`
 	// a subscription's name of the user's own, and its vendor's while
 	// Name is that one (provider.DisplayName)
 	DisplayName string            `json:"displayName,omitempty"`
@@ -2529,11 +2532,13 @@ func providersStateIn(rows *modelRows) providersJSON {
 	media := []gwMediaJSON{}
 	partners, presets := provider.Partners(), provider.Presets()
 	s.Presets = make([]presetJSON, 0, len(partners)+len(presets))
+	scByProv := sidecarOwnedByProviderID()
 	sets := infoSets{rows: rows} // one for every provider's info
 	for _, p := range all {
 		// a preset is added once any provider is its, whatever its id
 		have[p.ID], have[p.Preset] = true, true
 		info := providerInfoIn(p, provider.KeptListing(p), uses, desktop, &sets)
+		markSidecarProviderJSON(&info, scByProv)
 		if p.IsRemoteMagpie() {
 			if remoteMCP == nil {
 				remoteMCP = library.RemoteMCPOn()
@@ -4151,6 +4156,15 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				if in.NativeCompaction && !in.CarriesCompaction() && (old == nil || old.Account == nil || !old.CarriesCompaction()) {
 					fail(rw, fmt.Errorf("%s can't carry Codex's native compaction: a Responses provider or account must support compaction, and plugins must declare it", cmp.Or(in.Name, in.ID)))
 					return
+				}
+				if old != nil {
+					if _, managed := sidecarOwnedByProviderID()[old.ID]; managed {
+						// Sidecar bridge owns loopback port and random token; a
+						// generic editor save must never overwrite them (models,
+						// proxy and routing edits above still stand).
+						in.Chat, in.Responses, in.Anthropic, in.Gemini = old.Chat, old.Responses, old.Anthropic, old.Gemini
+						in.Key, in.Headers = old.Key, old.Headers
+					}
 				}
 				// the editor's picks are made from the list it shows: a
 				// model listed since, served beside the picks and unticked

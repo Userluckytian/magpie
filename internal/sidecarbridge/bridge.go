@@ -211,6 +211,20 @@ func (b *Bridge) SetModelExposure(id string, models []string, noModels bool, mat
 	return b.exposedModelsLocked(id), nil
 }
 
+// OwnedProviderMap returns a defensive copy mapping sidecar id to its
+// bridge-owned provider id from ownership state (never unowned providers).
+func (b *Bridge) OwnedProviderMap() map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make(map[string]string, len(b.state.Owned))
+	for sid, o := range b.state.Owned {
+		if o.ProviderID != "" {
+			out[sid] = o.ProviderID
+		}
+	}
+	return out
+}
+
 // ModelExposureFlags returns the saved NoModels flag and Match patterns on
 // sidecar id's bridge-owned provider (match slice always non-nil).
 func (b *Bridge) ModelExposureFlags(id string) (bool, []string) {
@@ -263,6 +277,13 @@ func (b *Bridge) exposedModelsLocked(id string) []string {
 		}
 	}
 	return out
+}
+
+func bridgeDisplayName(snap sidecarhost.Snapshot) string {
+	if strings.TrimSpace(snap.Name) != "" {
+		return snap.Name
+	}
+	return snap.ID
 }
 
 func cleanExposureIDs(in []string) []string {
@@ -547,7 +568,7 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 		}
 		if !found {
 			p := provider.Provider{
-				ID: st.ProviderID, Name: snap.Name + " (Sidecar)", Chat: base, Key: tok,
+				ID: st.ProviderID, Name: bridgeDisplayName(snap), Chat: base, Key: tok,
 				BaseAPI: "chat", Models: slices.Clone(models), Off: false, Website: panelURL,
 			}
 			if err := saveP(p); err != nil {
@@ -565,6 +586,9 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 			p.Chat = base
 			p.Key = tok
 			p.Website = panelURL
+			if strings.HasSuffix(p.Name, " (Sidecar)") {
+				p.Name = bridgeDisplayName(snap)
+			}
 			// user models/Proxy/Routing/Fallback/Off preserved; only restore bridge's own AutoOff
 			if o.AutoOff {
 				p.Off = false

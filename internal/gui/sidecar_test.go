@@ -105,6 +105,7 @@ type fakeSidecarBr struct {
 	lastModels  []string
 	lastNoMod   bool
 	lastMatch   []string
+	ownedMap    map[string]string
 	noModFlag   map[string]bool
 	matchFlag   map[string][]string
 }
@@ -131,6 +132,13 @@ func (b *fakeSidecarBr) SetModelExposure(id string, models []string, noModels bo
 	return out, nil
 }
 func (b *fakeSidecarBr) ExposedModelsFor(id string) []string { return b.exposed[id] }
+func (b *fakeSidecarBr) OwnedProviderMap() map[string]string {
+	out := map[string]string{}
+	for k, v := range b.ownedMap {
+		out[k] = v
+	}
+	return out
+}
 func (b *fakeSidecarBr) ModelExposureFlags(id string) (bool, []string) {
 	return b.noModFlag[id], b.matchFlag[id]
 }
