@@ -9,7 +9,7 @@
 - **关联 Issue-Log**：[`IL-20261228-08`](../../issue-log/2026-12-28.md#il-20261228-08)（Sidecar 插件管理搬进插件页并对齐已安装卡片版式、暴露模型筛选）；背景关联已关闭的 `IL-20261228-03`；不改动仍 `待处理` 的 `IL-20261228-04`。
 - **运行模式**：交互式（本计划经用户确认后进入实施；阶段 1 独立验收通过后再基于真实落地 commit 细化阶段 2「模型源行归属与连接参数只读保护」计划，遵守 `plans/README.md` 第 3 条不提前写死后续阶段细节）
 - **审查档位**：标准（业务代码改动：红→绿测试 + 临时 HOME 沙箱自证 + 独立 `phase-acceptor` 验收）
-- **计划状态**：草稿
+- **计划状态**：已确认（用户于 2026-12-28 15:35 确认计划与默认暴露策略）
 - **创建日期**：2026-12-28 15:35 (Asia/Shanghai)
 
 ## 1. 阶段开头：上阶段遗留（硬性小节）
@@ -61,7 +61,7 @@
     - 校验：该 sidecar `id` 当前存在且 bridge 拥有对应 provider（通过 `Bridge` 已公开的状态/所有权信息核实归属；**绝不修改不在 bridge `owned` 中的同名用户自定义供应商**）。非拥有/未知 `id` → `404 unknown_plugin` 或 `409 provider_not_owned`（计划实现时选定其一并写进测试与文档）。
     - 行为：在受 `opMu` 或 bridge 互斥保护的串行写路径里读取该 `provider.Find(providerID)` 副本，**只更新** `Models`、`NoModels`（`len(models)>0` 时强制 `noModels=false` 与官方编辑器语义一致，`len(models)==0` 时由请求 `noModels` 决定）、`Match`（有显式 `models` 勾选时与官方 normalize 一致清理互斥的 `BestInFamily`/`FreeOnly`）；**保持 `Chat`、`Key`、`Headers`、`Proxy`、`Routing`、`Fallback`、手动 `Off`、`AutoOff` 不动**，调 `provider.Save` 后 `provider.Changed()` 使缓存失效，并触发 bridge 状态同步（`bridge.Notify()`）。`Models`/`NoModels` 变更不得触发 sidecar 进程启停。
     - 成功响应 `200 {"ok":true,"exposedModels":[...],"exposedCount":N}`。
-  - 卡片模型筛选默认值策略（写代码前与用户最终确认项，默认按推荐方案）：`Provider.Models` 初始值维持桥接首次创建时的上游白名单过滤全集；面板里显示「上游白名单」（`ExposeAll`/`ExposedModels` 及 `status.models`）与「对 magpie 暴露」（`exposedCount`）两组数字，方便用户看清 `expose_all=true` 插件暴露了多少模型并一键收窄。
+  - 卡片模型筛选默认值策略（用户已于 2026-12-28 15:35 明确拍板确认）：**按上游白名单全放**——`Provider.Models` 初始值维持桥接首次创建时的上游白名单过滤全集（与 C 行为一致，`expose_all=true` 的插件不擅自盲砍模型）；卡片醒目显示「上游白名单 N 个 / 对 magpie 暴露 X 个」并提供一键勾选、全不选、恢复默认筛选面板，由用户随时收窄。
 
 ## 4. 功能 Task（有序、可测、可独立提交）
 
