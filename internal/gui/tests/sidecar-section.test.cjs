@@ -11,7 +11,7 @@ const PANEL_URL = "http://127.0.0.1:58123/?gateway=http%3A%2F%2F127.0.0.1%3A1342
 
 function sidecarRows() {
   return [
-    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1", "m2", "m3"], configEditable: false, exposedCount: 2, exposedModels: ["m1", "m3"], exposedNoModels: false, exposedMatch: [], providerId: "sp-hermes", providerExists: true },
+    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1", "m2", "m3", "m4"], defaultModels: ["m1", "m2", "m3"], configEditable: false, exposedCount: 2, exposedModels: ["m1", "m3"], exposedNoModels: false, exposedMatch: [], providerId: "sp-hermes", providerExists: true },
     { id: "viggle", name: "Viggle Farm", version: "1.0", kind: "service", state: "running", port: 58124, baseUrl: "http://127.0.0.1:58124", panelUrl: "http://127.0.0.1:58124/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },
     { id: "off-p", name: "Off Pool", version: "1.0", kind: "chat", state: "stopped", port: 0, panelAvailable: false, enabledByUser: false, configEditable: true, exposedCount: 0, exposedModels: [] },
     { id: "nc-p", name: "Need Config P", version: "1.0", kind: "chat", state: "need_config", port: 58125, baseUrl: "http://127.0.0.1:58125", panelUrl: "http://127.0.0.1:58125/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },
@@ -295,7 +295,7 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
 
   const hermesRow = page.locator('#sidecarInstalledHost .sc-row[data-id="hermes"]');
   await page.waitForSelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-exp-btn');
-  assert((await hermesRow.locator(".sc-sub-text").innerText()).includes("2/3"), "initial sub shows 2/3 exposed vs upstream");
+  assert((await hermesRow.locator(".sc-sub-text").innerText()).includes("2/4"), "initial sub shows 2/4 exposed vs all plugin models");
   assert.equal(await page.locator('#sidecarInstalledHost .sc-row[data-id="viggle"] .sc-exp-btn').count(), 0, "service card has no model exposure panel");
 
   // Open panel: a centered modal dialog, initial checked m1, m3
@@ -309,11 +309,12 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   assert.equal(await page.locator("#sidecarInstalledHost .sc-exp-panel").count(), 0, "card no longer holds an inline exposure panel");
   const listMaxH = await panel.locator(".sc-exp-items").evaluate((el) => parseFloat(getComputedStyle(el).maxHeight));
   assert(listMaxH > 220, "exposure list scrolling area is taller than the old 220px cap, got " + listMaxH);
-  assert.equal(await panel.locator(".sc-exp-cb").count(), 3);
+  assert.equal(await panel.locator(".sc-exp-cb").count(), 4);
   const cbOf = (mid) => panel.locator(`.sc-exp-cb[data-mid="${mid}"]`);
   assert.equal(await cbOf("m1").isChecked(), true);
   assert.equal(await cbOf("m2").isChecked(), false);
   assert.equal(await cbOf("m3").isChecked(), true);
+  assert.equal(await cbOf("m4").isChecked(), false, "model outside plugin defaults is listed but unchecked");
 
   // Search filters visible items but keeps hidden picks when toggling
   await panel.locator(".sc-exp-search").fill("m2");
@@ -333,7 +334,7 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   // Save subset
   await panel.locator(".sc-exp-save").click();
   await page.locator(".sc-modal").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("1/3"));
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("1/4"));
   const subsetCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.deepEqual(subsetCall.models, ["m1"]);
   assert.equal(subsetCall.noModels, false);
@@ -344,23 +345,34 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   await panel.locator(".sc-exp-none").click();
   await panel.locator(".sc-exp-save").click();
   await page.locator(".sc-modal").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("0/3"));
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("0/4"));
   const noneCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.equal(noneCall.noModels, true);
   assert.equal(noneCall.models.length, 0);
   assert((await hermesRow.locator(".sc-sub-text").innerText()).includes(await page.evaluate(() => t("Running"))), "select none keeps plugin running label");
 
-  // Restore plugin defaults re-checks all and clears match
+  // Restore plugin defaults checks only the plugin's default subset and clears match
   await hermesRow.locator(".sc-exp-btn").click();
   await panel.waitFor();
   await panel.locator(".sc-exp-reset").click();
-  assert.equal(await cbOf("m1").isChecked() && await cbOf("m2").isChecked() && await cbOf("m3").isChecked(), true, "reset checks all upstream models");
+  assert.equal(await cbOf("m1").isChecked() && await cbOf("m2").isChecked() && await cbOf("m3").isChecked(), true, "reset checks plugin default models");
+  assert.equal(await cbOf("m4").isChecked(), false, "reset leaves a non-default plugin model unchecked");
   await panel.locator(".sc-exp-save").click();
   await page.locator(".sc-modal").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("3/3"));
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("3/4"));
   const defCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
-  assert.equal(defCall.models.length, 3);
+  assert.deepEqual(defCall.models, ["m1", "m2", "m3"]);
   assert.equal(defCall.noModels, false);
+
+  // A model outside the plugin whitelist can still be exposed to magpie when ticked
+  await hermesRow.locator(".sc-exp-btn").click();
+  await panel.waitFor();
+  await cbOf("m4").check();
+  await panel.locator(".sc-exp-save").click();
+  await page.locator(".sc-modal").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("4/4"));
+  const extraCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
+  assert.deepEqual(extraCall.models, ["m1", "m2", "m3", "m4"]);
 
   // Match-only payload (no boxes ticked + match pattern -> noModels false)
   await hermesRow.locator(".sc-exp-btn").click();

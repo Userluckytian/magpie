@@ -199,6 +199,47 @@ func TestSidecarRoutesListOmitsTokensAndPrivate(t *testing.T) {
 	}
 }
 
+func TestSidecarListKeepsAllModelsAndPluginDefaultsSeparate(t *testing.T) {
+	ctrl, mgr, br := newTestSidecarController()
+	mgr.snaps["xhx"] = sidecarhost.Snapshot{
+		ID: "xhx", Name: "XHX", State: sidecarhost.StateRunning,
+		Port: 58130, BaseURL: "http://127.0.0.1:58130", PanelURL: "http://127.0.0.1:58130/", EnabledByUser: true,
+	}
+	mgr.mfs["xhx"] = sidecarhost.Manifest{ID: "xhx", Name: "XHX", ExposeAll: false, ExposedModels: []string{"m1"}, Private: map[string]any{"panel": "sidecar"}}
+	br.status["xhx"] = sidecarbridge.Status{Kind: "chat", Models: []string{"m1", "m2", "m3"}, ProviderID: "sp-xhx"}
+	br.exposed = map[string][]string{"xhx": {"m1"}}
+
+	mux := http.NewServeMux()
+	ctrl.routes(mux)
+	rec, body := doSidecarReq(mux, "GET", "/api/sidecars", nil)
+	if rec.Code != 200 {
+		t.Fatalf("list status = %d body=%v", rec.Code, body)
+	}
+	rows, _ := body["plugins"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("want one row, got %v", body["plugins"])
+	}
+	row := rows[0].(map[string]any)
+	strs := func(key string) []string {
+		out := []string{}
+		arr, _ := row[key].([]any)
+		for _, v := range arr {
+			s, _ := v.(string)
+			out = append(out, s)
+		}
+		return out
+	}
+	if got := strs("models"); !slices.Equal(got, []string{"m1", "m2", "m3"}) {
+		t.Fatalf("row.models must list every plugin model for the exposure dialog, got %v", got)
+	}
+	if got := strs("defaultModels"); !slices.Equal(got, []string{"m1"}) {
+		t.Fatalf("row.defaultModels must keep the plugin whitelist defaults, got %v", got)
+	}
+	if got := strs("exposedModels"); !slices.Equal(got, []string{"m1"}) {
+		t.Fatalf("row.exposedModels must keep the user's picks, got %v", got)
+	}
+}
+
 func TestSidecarOpenPanelURLRules(t *testing.T) {
 	ctrl, mgr, br := newTestSidecarController()
 	br.status["pop"] = sidecarbridge.Status{Kind: "service", Models: nil}

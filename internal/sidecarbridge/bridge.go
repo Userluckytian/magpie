@@ -383,6 +383,27 @@ func FilterModels(m sidecarhost.Manifest, ids []string) []string {
 	return out
 }
 
+// allModelIDs normalizes the plugin's full /v1/models answer without applying
+// provider.json's expose_all/exposed_models whitelist. The exposure dialog
+// lists these IDs so the user can tick any model the plugin actually serves;
+// the whitelist only seeds a new bridge provider's initial picks.
+func allModelIDs(sidecarID string, ids []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, raw := range ids {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		bare := strings.TrimPrefix(raw, sidecarID+"/")
+		if !seen[bare] {
+			seen[bare] = true
+			out = append(out, bare)
+		}
+	}
+	return out
+}
+
 func (b *Bridge) fetchModels(ctx context.Context, baseURL, token string) ([]string, error) {
 	cctx, cancel := context.WithTimeout(ctx, b.modelsTimeout)
 	defer cancel()
@@ -546,6 +567,7 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 		}
 
 		models := FilterModels(mf, ids)
+		allModels := allModelIDs(snap.ID, ids)
 		isEchoOnly := len(models) == 1 && models[0] == "echo" && snap.ForceKind != "chat"
 		if len(models) == 0 || isEchoOnly {
 			st.Kind = "service"
@@ -561,7 +583,7 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 		}
 
 		st.Kind = "chat"
-		st.Models = slices.Clone(models)
+		st.Models = slices.Clone(allModels)
 		st.ProviderID = BridgeProviderID(snap.ID)
 		existing, found := existingByID[st.ProviderID]
 		o, ownedByUs := workingOwned[snap.ID]

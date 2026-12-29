@@ -158,7 +158,12 @@ Classification (`kind`):
    `len(ExposedModels) == 0`, expose all returned models; otherwise intersect
    with `ExposedModels`, matching and stripping the `<id>/` prefix so stored
    `Provider.Models` are bare upstream model IDs. Empty result or sole model
-   `"echo"` (unless `ForceKind == "chat"`) → `service`.
+   `"echo"` (unless `ForceKind == "chat"`) → `service`. The full normalized
+   `/v1/models` list (prefix stripped, deduplicated, blanks dropped) is stored
+   in `Status.Models` for the exposure dialog; the filtered list is only the
+   classification input and a new bridge provider's initial `Provider.Models`
+   defaults. A user can later tick any model from the full list in the
+   `Exposed models` dialog and expose it to magpie.
 
 For `chat` plugins:
 
@@ -229,7 +234,7 @@ cross-site fetches) and `appPageOnly` (window name header plus
 
 | Route | Request body / query | Behavior & errors |
 | --- | --- | --- |
-| `GET /api/sidecars` | none | `200 {pluginsDir, plugins: [...]}` from in-memory snapshots merged with bridge `Status` (`kind`, `models`, `modelsError`, `providerId`) plus `configEditable` (`Manager.ConfigEditable`, same rule as `SavePrivateConfig`), `exposedModels` (effective models exposed to magpie after user picks), `exposedCount`, `exposedNoModels`, `exposedMatch` and `providerExists` (`provider.Find` found `providerId`, gating card `View provider`). `panelAvailable` is true iff running with non-empty panel base URL. No tokens, no private map. |
+| `GET /api/sidecars` | none | `200 {pluginsDir, plugins: [...]}` from in-memory snapshots merged with bridge `Status` (`kind`, `models` = full normalized plugin `/v1/models` list for the exposure dialog, `modelsError`, `providerId`) plus `configEditable` (`Manager.ConfigEditable`, same rule as `SavePrivateConfig`), `defaultModels` (plugin whitelist defaults from `FilterModels`, used by `Restore plugin defaults`), `exposedModels` (effective models exposed to magpie after user picks), `exposedCount`, `exposedNoModels`, `exposedMatch` and `providerExists` (`provider.Find` found `providerId`, gating card `View provider`). `panelAvailable` is true iff running with non-empty panel base URL. No tokens, no private map. |
 | `POST /api/sidecar/dir` | `{dir}` | `Manager.SetDir` (absolute existing directory or `""`); reconciles bridge so old owned providers turn off; **never spawns** anything. `400 invalid_dir` on bad path. |
 | `POST /api/sidecar/start` | `{id}` | Calls `Manager.Start`; returns `starting`/`running` snapshot immediately. `409 port_conflict`, `409 external_running`, or `400 start_failed` on failure. |
 | `POST /api/sidecar/stop` | `{id}` | Calls `Manager.Stop` (bounded wait for owned tree exit); returns `stopped` snapshot. |
@@ -304,9 +309,13 @@ Three distinct model-filter layers must not be conflated:
 1. **Upstream plugin whitelist** (`provider.json` top-level `expose_all` /
    `exposed_models`): applied by `sidecarbridge.FilterModels` with C's
    `filterAllowed` semantics (`ExposeAll` or empty `ExposedModels` passes all).
-   magpie reads it into bridge `Status.Models` (`row.models` on
-   `/api/sidecars`); magpie **never writes** these top-level fields (and B
-   under Program Files is read-only).
+   It seeds a new bridge provider's initial `Provider.Models` picks and drives
+   chat/service classification, but it **does not truncate the exposure
+   dialog**: bridge `Status.Models` (`row.models` on `/api/sidecars`) keeps the
+   plugin's full normalized `/v1/models` list, `row.defaultModels` carries the
+   `FilterModels` defaults, and the dialog lists every plugin model so the
+   user can tick models outside the whitelist. magpie **never writes** these
+   top-level fields (and B under Program Files is read-only).
 2. **Bridge `chat` vs `service` classification**: still uses upstream
    `FilterModels` results (empty or sole `"echo"` → `service`). It **never**
    uses user `Provider.Models` picks, so selecting zero models in magpie does
@@ -320,17 +329,19 @@ Three distinct model-filter layers must not be conflated:
    `FreeOnly`/`BestInFamily`; empty `models` with empty `match` sets
    `NoModels=true` (official semantics: empty `Models` without `NoModels`
    would fall back to vendor list). `Bridge.ExposedModelsFor` evaluates
-   effective exposed models with official `p.ExposedOf` over upstream
+   effective exposed models with official `p.ExposedOf` over the full plugin
    `Status.Models`; `Bridge.ModelExposureFlags` returns saved `NoModels` and
    `Match` so the panel restores exact state.
 
-Default exposure policy (user-confirmed 2026-12-28): **keep upstream whitelist
-full on first bridge** (initial `Provider.Models` = upstream `FilterModels`
-list, same as C); the card sub-line shows `Running · exposed/upstream` and the
-`Exposed models` dialog lets the user narrow anytime (`Select all`,
-`Select none`, `Restore plugin defaults`, case-insensitive search that keeps
-hidden selections, and glob/`re:` `Match` patterns separated by commas or
-spaces). Pure service rows never show an `Exposed models` button.
+Default exposure policy (updated 2026-12-29, IL-20261229-01): **initial
+`Provider.Models` = upstream `FilterModels` list (same as C), but the exposure
+dialog lists every plugin `/v1/models` model**. The card sub-line shows
+`Running · exposed/upstream` where `upstream` is the full plugin model count;
+the dialog preselects saved `exposedModels` and supports `Select all`
+(all plugin models), `Select none`, `Restore plugin defaults` (selects
+`defaultModels`, the `FilterModels` subset), case-insensitive search that
+keeps hidden selections, and glob/`re:` `Match` patterns separated by commas
+or spaces. Pure service rows never show an `Exposed models` button.
 
 Compact card interactions: `Start`/`Stop` (`isActiveState` includes
 `need_config`), 🌐 (`api("sidecar/open-panel")` then `api("open")`), `View

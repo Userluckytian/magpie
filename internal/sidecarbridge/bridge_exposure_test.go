@@ -164,3 +164,44 @@ func TestBridgeSetModelExposureMatchAndClearsConflictingFlags(t *testing.T) {
 		t.Fatalf("explicit exposure picks must clear FreeOnly/BestInFamily: %+v", p2)
 	}
 }
+
+func TestBridgeExposureListsAllPluginModelsButDefaultsToWhitelist(t *testing.T) {
+	isolateProviders(t)
+	h := newFakeHost()
+	srv := modelServer(t, "m1", "m2", "hermes/m3")
+	mf := sidecarhost.Manifest{ID: "hermes", Name: "Hermes", ExposeAll: false, ExposedModels: []string{"m1"}, Private: map[string]any{"panel": "sidecar"}}
+	h.put(sidecarhost.Snapshot{ID: "hermes", Name: "Hermes", State: sidecarhost.StateRunning, BaseURL: srv.URL, PanelURL: srv.URL + "/"}, mf, "tok-1")
+	b := newTestBridge(t, h)
+	ctx := context.Background()
+	if err := b.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	st := b.Status("hermes")
+	if st.Kind != "chat" {
+		t.Fatalf("plugin with models must stay chat, got %+v", st)
+	}
+	if !slices.Equal(st.Models, []string{"m1", "m2", "m3"}) {
+		t.Fatalf("exposure dialog must receive every plugin model, got %v", st.Models)
+	}
+	provID := BridgeProviderID("hermes")
+	p, ok := findByID(provID)
+	if !ok || !slices.Equal(p.Models, []string{"m1"}) {
+		t.Fatalf("new bridge provider must default to the plugin whitelist picks [m1], got %+v (found=%v)", p, ok)
+	}
+	if got := b.ExposedModelsFor("hermes"); !slices.Equal(got, []string{"m1"}) {
+		t.Fatalf("only checked/default models may be exposed to magpie initially, got %v", got)
+	}
+
+	exp, err := b.SetModelExposure("hermes", []string{"m2", "m3"}, false, nil)
+	if err != nil {
+		t.Fatalf("user must be able to expose plugin models outside provider.json whitelist: %v", err)
+	}
+	if !slices.Equal(exp, []string{"m2", "m3"}) {
+		t.Fatalf("saved exposure must reflect the newly checked plugin models, got %v", exp)
+	}
+	p2, _ := findByID(provID)
+	if !slices.Equal(p2.Models, []string{"m2", "m3"}) {
+		t.Fatalf("provider picks must hold the user's full-model selections, got %v", p2.Models)
+	}
+}

@@ -204,6 +204,7 @@ type sidecarRow struct {
 	Detail          string   `json:"detail,omitempty"`
 	EnabledByUser   bool     `json:"enabledByUser"`
 	Models          []string `json:"models,omitempty"`
+	DefaultModels   []string `json:"defaultModels"`
 	ModelsError     string   `json:"modelsError,omitempty"`
 	ProviderID      string   `json:"providerId,omitempty"`
 	ConfigEditable  bool     `json:"configEditable"`
@@ -248,12 +249,19 @@ func (c *sidecarController) handleList(w http.ResponseWriter, r *http.Request) {
 				provExists = true
 			}
 		}
+		defaults := append([]string{}, st.Models...)
+		if mf, ok := c.mgr.ManifestFor(s.ID); ok {
+			defaults = sidecarbridge.FilterModels(mf, st.Models)
+		}
+		if defaults == nil {
+			defaults = []string{}
+		}
 		rows = append(rows, sidecarRow{
 			ID: s.ID, Name: s.Name, Version: s.Version, Kind: kind, State: s.State,
 			Port: s.Port, BaseURL: s.BaseURL, PanelURL: s.PanelURL,
 			PanelAvailable: s.State == sidecarhost.StateRunning && s.PanelURL != "",
 			ErrorCode:      s.ErrorCode, Detail: s.Detail, EnabledByUser: s.EnabledByUser,
-			Models: st.Models, ModelsError: st.ModelsError, ProviderID: st.ProviderID,
+			Models: st.Models, DefaultModels: defaults, ModelsError: st.ModelsError, ProviderID: st.ProviderID,
 			ConfigEditable: c.mgr.ConfigEditable(s.ID), ExposedModels: exp, ExposedCount: len(exp),
 			ExposedNoModels: exNo, ExposedMatch: exMatch, ProviderExists: provExists,
 		})

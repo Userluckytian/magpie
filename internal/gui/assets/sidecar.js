@@ -266,7 +266,7 @@ function buildExposureDialog(card, p) {
   };
   resetBtn.onclick = () => {
     if (!expDraft) return;
-    expDraft.selected = new Set(expDraft.avail);
+    expDraft.selected = new Set(expDraft.defaults || expDraft.avail);
     expDraft.matchText = "";
     matchInput.value = "";
     expDraft.search = "";
@@ -328,10 +328,12 @@ function toggleExposurePanel(card, p, opener) {
   if (sidecarModal && sidecarModal.kind === "exposure" && sidecarModal.id === p.id) return;
   closeSidecarModal();
   const avail = Array.isArray(p.models) ? p.models.slice() : [];
+  const defList = Array.isArray(p.defaultModels) ? p.defaultModels.filter((m) => avail.includes(m)) : [];
+  const defaults = defList.length > 0 ? defList : avail.slice();
   const shown = Array.isArray(p.exposedModels) ? p.exposedModels : avail;
   const sel = p.exposedNoModels ? [] : shown.filter((m) => avail.includes(m));
   expOpenId = p.id;
-  expDraft = { id: p.id, avail, selected: new Set(sel), matchText: Array.isArray(p.exposedMatch) ? p.exposedMatch.join(", ") : "", search: "" };
+  expDraft = { id: p.id, avail, defaults, selected: new Set(sel), matchText: Array.isArray(p.exposedMatch) ? p.exposedMatch.join(", ") : "", search: "" };
   const modal = buildExposureDialog(card, p);
   const panel = modal.querySelector(".sc-exp-panel");
   panel.querySelector(".sc-exp-match").value = expDraft.matchText;
