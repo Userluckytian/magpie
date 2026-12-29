@@ -394,6 +394,17 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   assert.equal(await cbOf("m2").isChecked(), false);
   assert.equal(await cbOf("m3").isChecked(), true);
   assert.equal(await cbOf("m4").isChecked(), false, "model outside plugin defaults is listed but unchecked");
+  assert.equal((await panel.locator(".sc-exp-summary").innerText()).trim(), await page.evaluate(() => t("Selected {n} / {m}", { n: 2, m: 4 })), "summary matches opencode2api's selected count");
+  assert.equal(await panel.locator(".sc-exp-label").innerText(), await page.evaluate(() => t("Exposed models")), "exposure label matches opencode2api");
+  const exposeAllCb = panel.locator(".sc-exp-expose-all");
+  assert.equal(await exposeAllCb.isChecked(), false, "partial picks leave Expose all unchecked");
+  await exposeAllCb.check();
+  for (const mid of ["m1", "m2", "m3", "m4"]) assert.equal(await cbOf(mid).isChecked(), true, "Expose all checks every plugin model");
+  assert.equal((await panel.locator(".sc-exp-summary").innerText()).trim(), await page.evaluate(() => t("Selected {n} / {m}", { n: 4, m: 4 })), "Expose all updates the selected count");
+  await exposeAllCb.uncheck();
+  for (const mid of ["m1", "m2", "m3", "m4"]) assert.equal(await cbOf(mid).isChecked(), false, "unchecking Expose all clears picks");
+  await cbOf("m1").check();
+  await cbOf("m3").check();
 
   // Search filters visible items but keeps hidden picks when toggling
   await panel.locator(".sc-exp-search").fill("m2");

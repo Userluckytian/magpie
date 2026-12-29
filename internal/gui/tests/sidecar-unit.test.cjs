@@ -97,6 +97,9 @@ test("all Sidecar i18n keys exist in each of the 5 core language dictionaries", 
     "Could not save provider.json",
     "Could not read provider.json",
     "Could not delete plugin",
+    "Expose all",
+    "Selected {n} / {m}",
+    "Unchecked models do not appear in /v1/models and cannot be called through the gateway.",
   ];
   for (const lang of ["zh", "zh-TW", "ja", "de", "ko"]) {
     assert(core && typeof core[lang] === "object", "core i18n dictionary missing language block " + lang);

@@ -261,6 +261,13 @@ function buildExposureDialog(card, p) {
   head.append(title, refreshBtn, closeBtn);
 
   const body = make("div", "sc-modal-body");
+  const top = make("div", "sc-exp-top");
+  const topLabel = make("label", "sc-exp-label", t("Exposed models"));
+  const allWrap = make("label", "sc-exp-all-wrap");
+  const exposeAllCb = make("input", "sc-exp-expose-all");
+  exposeAllCb.type = "checkbox";
+  allWrap.append(exposeAllCb, make("span", "", t("Expose all")));
+  top.append(topLabel, allWrap);
   const summary = make("div", "sub sc-exp-summary", "");
   const bar = make("div", "sc-exp-bar");
   const search = make("input", "sc-exp-search");
@@ -282,9 +289,10 @@ function buildExposureDialog(card, p) {
   matchInput.title = t("Match models by pattern");
 
   const items = make("div", "sc-exp-items");
+  const note = make("div", "sub sc-exp-note", t("Unchecked models do not appear in /v1/models and cannot be called through the gateway."));
   const err = make("div", "sub sc-msg sc-exp-msg");
   err.style.color = "var(--danger, #c0392b)";
-  body.append(summary, bar, matchInput, items, err);
+  body.append(top, summary, bar, matchInput, items, note, err);
 
   const foot = make("div", "sc-modal-foot sc-exp-foot");
   const saveBtn = make("button", "text primary sc-exp-save", t("Save"));
@@ -323,6 +331,11 @@ function buildExposureDialog(card, p) {
   search.oninput = () => {
     if (!expDraft) return;
     expDraft.search = search.value;
+    renderExposureItems(panel);
+  };
+  exposeAllCb.onchange = () => {
+    if (!expDraft) return;
+    expDraft.selected = exposeAllCb.checked ? new Set(expDraft.avail) : new Set();
     renderExposureItems(panel);
   };
   allBtn.onclick = () => {
@@ -366,6 +379,14 @@ function buildExposureDialog(card, p) {
   return modal;
 }
 
+function syncExposureChrome(panel) {
+  if (!expDraft) return;
+  const sum = panel.querySelector(".sc-exp-summary");
+  if (sum) sum.textContent = t("Selected {n} / {m}", { n: expDraft.selected.size, m: expDraft.avail.length });
+  const all = panel.querySelector(".sc-exp-expose-all");
+  if (all) all.checked = expDraft.avail.length > 0 && expDraft.selected.size === expDraft.avail.length;
+}
+
 function renderExposureItems(panel) {
   if (!expDraft) return;
   const q = (expDraft.search || "").trim().toLowerCase();
@@ -385,8 +406,7 @@ function renderExposureItems(panel) {
     cb.onchange = () => {
       if (!expDraft) return;
       if (cb.checked) expDraft.selected.add(id); else expDraft.selected.delete(id);
-      const sum = panel.querySelector(".sc-exp-summary");
-      if (sum) sum.textContent = expDraft.selected.size + "/" + expDraft.avail.length;
+      syncExposureChrome(panel);
     };
     lab.append(cb, make("span", "", id));
     const d = expDraft.details ? expDraft.details[id] : null;
@@ -403,8 +423,7 @@ function renderExposureItems(panel) {
   if (expDraft.avail.length === 0) {
     wrap.append(make("div", "sub sc-exp-empty", t("No models")));
   }
-  const sum = panel.querySelector(".sc-exp-summary");
-  if (sum) sum.textContent = expDraft.selected.size + "/" + expDraft.avail.length;
+  syncExposureChrome(panel);
 }
 
 function toggleExposurePanel(card, p, opener) {

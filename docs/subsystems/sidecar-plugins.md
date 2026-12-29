@@ -380,9 +380,11 @@ magpie-specific text action for chat rows with `providerId` AND
 redraws. A status filter (`all`/`running`/`need_config`/`stopped`/`error`)
 sits beside the directory Refresh/Save controls.
 
-The exposure dialog matches C's order (`Exposed models · <name>`) and shows
-per-model context/output metadata; it preselects saved `exposedModels` and
-supports `Select all` (all plugin models), `Select none`, `Restore plugin
+The exposure dialog matches C's order (`Exposed models · <name>`), exposes the
+`Exposed models` label + `Expose all` checkbox, selected count, and the
+"unchecked models do not appear in `/v1/models`" note, and shows per-model
+context/output metadata; it preselects saved `exposedModels` and supports
+`Select all` (all plugin models), `Select none`, `Restore plugin
 defaults` (selects `defaultModels`, the `FilterModels` subset), `Refresh
 models` (`POST /api/sidecar/refresh-models`, merging the fresh plugin list
 while keeping still-available picks; the button remains available when the

@@ -7592,6 +7592,10 @@ html:not(.omarchy) body.linux .lib-subbar { background: var(--card-2); }
   flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
   padding: 12px 20px; border-top: 1px solid var(--line-2);
 }
+.sc-modal .sc-exp-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sc-exp-label { font-size: 13px; font-weight: 600; color: var(--fg-2); }
+.sc-exp-all-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); cursor: pointer; }
+.sc-modal .sc-exp-note { font-size: 12px; color: var(--muted); }
 .sc-modal .sc-exp-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .sc-modal .sc-exp-search { flex: 1; min-width: 140px; }
 .sc-modal .sc-exp-match { width: 100%; }
