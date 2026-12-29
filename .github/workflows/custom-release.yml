@@ -4,7 +4,9 @@ name: Custom Windows release
 # builds and uploads a workflow artifact; pushing a custom-v* tag also
 # publishes a GitHub Release on this fork. This deliberately does not run
 # upstream's release.yml (which dispatches to yetone/magpie-releases and
-# requires the upstream signing token).
+# requires the upstream signing token). Release tags must be
+# custom-vX.Y.Z (three numeric parts): the app's updater compares semver
+# versions and reads the fork's GitHub Releases.
 
 on:
   push:
@@ -44,7 +46,9 @@ jobs:
           fi
 
       - name: Build Windows desktop client
-        run: make release-windows VERSION="${{ steps.version.outputs.value }}"
+        run: |
+          LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.value }} -X github.com/yetone/magpie/internal/update.CustomBuild=1"
+          make release-windows VERSION="${{ steps.version.outputs.value }}" LDFLAGS="$LDFLAGS"
 
       - name: Checksums
         working-directory: dist
@@ -71,6 +75,8 @@ jobs:
           Custom build from the \`custom-dev\` branch at \`${GITHUB_SHA}\`.
 
           This build adds the Sidecar third-party plugin integration framework (host, bridge, GUI, tests, and documentation). It does **not** include or bundle any third-party plugin binaries, plugin source code, provider configs, credentials, or account data.
+
+          Self-updates check this fork's GitHub Releases and verify the selected executable against the release's \`SHA256SUMS\` asset, instead of using upstream magpie's update feed.
 
           Based on upstream magpie v0.1.7946. Download the Windows desktop client (\`magpie-windows-amd64.exe\`) for x64 Windows.
           EOF
