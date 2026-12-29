@@ -203,6 +203,73 @@ func TestManagerAutoStartKeepsIntentOnExternalConflict(t *testing.T) {
 	}
 }
 
+// Closing the manager (the app exiting, or the old process of a version
+// handover) stops running sidecars without clearing enabledByUser: the next
+// launch reads the same setting and auto-starts them. The user's own Stop
+// still saves enabledByUser=false.
+func TestManagerCloseKeepsEnabledSettingForNextLaunch(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "providers")
+	dir := makeFakePlugin(t, root, "keep-on", nil, nil)
+	deps := testDeps(t, base)
+	if err := SaveConfig(deps.ConfigPath, Config{PluginsDir: root, Plugins: map[string]PluginSetting{
+		"keep-on": {EnabledByUser: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestManager(t, deps)
+	if errs := m.AutoStart(context.Background()); len(errs) != 0 {
+		t.Fatalf("AutoStart: %v", errs)
+	}
+	waitUntil(t, 4*time.Second, "keep-on running", func() bool {
+		s, _ := m.Get("keep-on")
+		return s.State == StateRunning
+	})
+	portSnap, _ := m.Get("keep-on")
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer closeCancel()
+	if err := m.Close(closeCtx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	cfg, err := LoadConfig(deps.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Plugins["keep-on"].EnabledByUser {
+		t.Fatal("Close must keep enabledByUser so the next launch auto-starts the sidecar")
+	}
+	if s, _ := m.Get("keep-on"); s.State != StateStopped || !s.EnabledByUser {
+		t.Fatalf("after Close snapshot = %+v, want stopped with enabledByUser still true", s)
+	}
+	waitUntil(t, 3*time.Second, "port closed after Close", func() bool { return !portReachable(portSnap.Port) })
+
+	// The next launch reads the kept setting and starts the sidecar again.
+	m2 := newTestManager(t, deps)
+	if errs := m2.AutoStart(context.Background()); len(errs) != 0 {
+		t.Fatalf("AutoStart after Close: %v", errs)
+	}
+	waitUntil(t, 4*time.Second, "keep-on running after Close", func() bool {
+		s, _ := m2.Get("keep-on")
+		return s.State == StateRunning
+	})
+	if spawnCount(dir) != 2 {
+		t.Fatalf("want 2 spawns across Close and restart, got %d", spawnCount(dir))
+	}
+	// A user Stop still clears the saved intent.
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer stopCancel()
+	if _, err := m2.Stop(stopCtx, "keep-on"); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	cfg, err = LoadConfig(deps.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Plugins["keep-on"].EnabledByUser {
+		t.Fatal("user Stop must save enabledByUser=false")
+	}
+}
+
 func TestManagerReadyTokenAuthAndIdempotentStart(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "providers")

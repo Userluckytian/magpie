@@ -549,12 +549,17 @@ func (m *Manager) setIdleConflict(it *instance, code, detail string) {
 func (m *Manager) Stop(ctx context.Context, id string) (Snapshot, error) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	return m.stopOne(ctx, id)
+	return m.stopOne(ctx, id, true)
 }
 
-func (m *Manager) stopOne(ctx context.Context, id string) (Snapshot, error) {
-	if err := m.persistSetting(id, false, ""); err != nil {
-		// persist failed: still stop running process for safety, but surface error
+// stopOne stops one sidecar. persist is the user's Stop: it clears the saved
+// enabledByUser. Close passes false so an app exit or version handover keeps
+// the intent to auto-start next launch.
+func (m *Manager) stopOne(ctx context.Context, id string, persist bool) (Snapshot, error) {
+	if persist {
+		if err := m.persistSetting(id, false, ""); err != nil {
+			// persist failed: still stop running process for safety, but surface error
+		}
 	}
 
 	m.mu.Lock()
@@ -564,7 +569,9 @@ func (m *Manager) stopOne(ctx context.Context, id string) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("unknown sidecar plugin %q", id)
 	}
 	it.wantRun = false
-	it.enabledByUser = false
+	if persist {
+		it.enabledByUser = false
+	}
 	cancel := it.cancel
 	done := it.cycleDone
 	tr := it.tr
@@ -611,7 +618,7 @@ func (m *Manager) stopAllRunning(ctx context.Context) {
 	}
 	m.mu.Unlock()
 	for _, id := range ids {
-		_, _ = m.stopOne(ctx, id)
+		_, _ = m.stopOne(ctx, id, true)
 	}
 }
 
@@ -648,7 +655,9 @@ func (m *Manager) Close(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 	for _, id := range ids {
-		_, _ = m.stopOne(ctx, id)
+		// an app exit (or the old process of a version handover) stops the
+		// processes but keeps enabledByUser, so the next launch auto-starts them
+		_, _ = m.stopOne(ctx, id, false)
 	}
 	return nil
 }
@@ -733,7 +742,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	if !PrivateConfigEditable(dir, m.deps.ReadOnlyRoots) {
 		return ErrReadOnlyDir
 	}
-	if _, err := m.stopOne(ctx, id); err != nil {
+	if _, err := m.stopOne(ctx, id, true); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(dir); err != nil {

@@ -87,8 +87,11 @@ Backoff and timing (defaults in `NewManager`, overridable in tests):
   cycle's `done` channel (bounded by caller `ctx` and 8 s). An intentional
   `Stop` never triggers a crash respawn.
 - `Close` marks the manager closed, stops the background scan ticker and
-  closes all remaining owned cycles. `Stop`/`Close` only ever act on PIDs and
-  process trees owned by this `Manager`.
+  closes all remaining owned cycles. `Close` stops owned process trees **without**
+  clearing the saved `enabledByUser` (an app exit or version handover keeps the
+  user's intent to auto-start next launch; only the user's `Stop` saves false:
+  `TestManagerCloseKeepsEnabledSettingForNextLaunch`). `Stop`/`Close` only ever
+  act on PIDs and process trees owned by this `Manager`.
 
 Locking and concurrency rules:
 
