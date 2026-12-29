@@ -1,0 +1,82 @@
+name: Custom Windows release
+
+# Builds the custom-dev Windows desktop client on the fork. A branch push
+# builds and uploads a workflow artifact; pushing a custom-v* tag also
+# publishes a GitHub Release on this fork. This deliberately does not run
+# upstream's release.yml (which dispatches to yetone/magpie-releases and
+# requires the upstream signing token).
+
+on:
+  push:
+    branches: [custom-dev]
+    tags: ["custom-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: custom-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/custom-v* ]]; then
+            echo "value=${GITHUB_REF_NAME#custom-}" >> "$GITHUB_OUTPUT"
+            echo "publish=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=v0.1.7946-custom-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            echo "publish=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Windows desktop client
+        run: make release-windows VERSION="${{ steps.version.outputs.value }}"
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum magpie-windows-amd64.exe magpie-windows-arm64.exe > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magpie-windows-custom-${{ github.run_number }}
+          path: |
+            dist/magpie-windows-amd64.exe
+            dist/magpie-windows-arm64.exe
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Publish custom release
+        if: steps.version.outputs.publish == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          cat > NOTES.md <<EOF
+          Custom build from the \`custom-dev\` branch at \`${GITHUB_SHA}\`.
+
+          This build adds the Sidecar third-party plugin integration framework (host, bridge, GUI, tests, and documentation). It does **not** include or bundle any third-party plugin binaries, plugin source code, provider configs, credentials, or account data.
+
+          Based on upstream magpie v0.1.7946. Download the Windows desktop client (\`magpie-windows-amd64.exe\`) for x64 Windows.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/magpie-windows-amd64.exe dist/magpie-windows-arm64.exe dist/SHA256SUMS --clobber
+          else
+            gh release create "$TAG" dist/magpie-windows-amd64.exe dist/magpie-windows-arm64.exe dist/SHA256SUMS \
+              --title "magpie ${VERSION} custom" --notes-file NOTES.md --verify-tag --prerelease
+          fi
