@@ -77,6 +77,23 @@ test("chromium: Sidecar-managed provider editor locks URL/Key and jumps back to 
       await page.locator('.row.provider[data-id="sp-hermes"]').click();
       const box = page.locator(".sc-managed-box");
       await box.waitFor({ state: "visible" });
+      const layout = await page.evaluate(() => {
+        const body = document.querySelector(".modal .dialog.roomy .ebody");
+        const banner = body.querySelector(".sc-managed-box");
+        const label = [...body.children].find((el) => el.tagName === "LABEL");
+        const control = label && label.nextElementSibling;
+        const dialog = document.querySelector(".modal .dialog.roomy");
+        return {
+          dialogWidth: dialog.getBoundingClientRect().width,
+          bodyWidth: body.getBoundingClientRect().width,
+          bannerWidth: banner.getBoundingClientRect().width,
+          labelX: label.getBoundingClientRect().x,
+          controlX: control.getBoundingClientRect().x,
+        };
+      });
+      assert(layout.dialogWidth > 800, "roomy provider dialog adapts to the wide viewport: " + JSON.stringify(layout));
+      assert(layout.bannerWidth > layout.bodyWidth * 0.8, "sidecar banner spans both editor columns: " + JSON.stringify(layout));
+      assert(layout.labelX < layout.controlX, "editor labels stay in the left column, controls in the right: " + JSON.stringify(layout));
       assert.equal(await box.locator(".sc-goto-plugin").count(), 1, "manage-plugin button present");
       assert.equal(await page.locator("input.base-url").evaluate((el) => el.readOnly), true, "base-url input readOnly");
       const keyInput = page.locator('input[type="password"]').first();
