@@ -36,13 +36,22 @@ type Deps struct {
 	ModelsTimeout time.Duration
 }
 
+// ModelDetail is the optional context/output metadata a plugin returns per
+// model in /v1/models (same fields opencode2api shows in its picker).
+type ModelDetail struct {
+	ID              string `json:"id"`
+	ContextWindow   int    `json:"context_window,omitempty"`
+	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
+}
+
 // Status is bridge classification for one sidecar (merged into GUI rows).
 type Status struct {
-	Kind        string   `json:"kind"` // "chat" or "service"
-	Models      []string `json:"models,omitempty"`
-	ModelsError string   `json:"modelsError,omitempty"`
-	ProviderID  string   `json:"providerId,omitempty"`
-	ErrorCode   string   `json:"errorCode,omitempty"`
+	Kind         string        `json:"kind"` // "chat" or "service"
+	Models       []string      `json:"models,omitempty"`
+	ModelsDetail []ModelDetail `json:"modelsDetail,omitempty"`
+	ModelsError  string        `json:"modelsError,omitempty"`
+	ProviderID   string        `json:"providerId,omitempty"`
+	ErrorCode    string        `json:"errorCode,omitempty"`
 }
 
 type ownedItem struct {
@@ -391,12 +400,8 @@ func allModelIDs(sidecarID string, ids []string) []string {
 	seen := map[string]bool{}
 	out := []string{}
 	for _, raw := range ids {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			continue
-		}
-		bare := strings.TrimPrefix(raw, sidecarID+"/")
-		if !seen[bare] {
+		bare := normalizeModelID(sidecarID, raw)
+		if bare != "" && !seen[bare] {
 			seen[bare] = true
 			out = append(out, bare)
 		}
@@ -404,41 +409,59 @@ func allModelIDs(sidecarID string, ids []string) []string {
 	return out
 }
 
-func (b *Bridge) fetchModels(ctx context.Context, baseURL, token string) ([]string, error) {
+func normalizeModelID(sidecarID, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	return strings.TrimPrefix(raw, sidecarID+"/")
+}
+
+func (b *Bridge) fetchModels(ctx context.Context, baseURL, token string) ([]string, []ModelDetail, error) {
 	cctx, cancel := context.WithTimeout(ctx, b.modelsTimeout)
 	defer cancel()
 	u := strings.TrimSuffix(baseURL, "/") + "/v1/models"
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("models HTTP %d", resp.StatusCode)
+		return nil, nil, fmt.Errorf("models HTTP %d", resp.StatusCode)
 	}
 	// Data pointer distinguishes absent/null "data" (unknown) from [] (valid empty list)
 	var body struct {
 		Data *[]struct {
-			ID string `json:"id"`
+			ID              string `json:"id"`
+			ContextWindow   int    `json:"context_window"`
+			MaxOutputTokens int    `json:"max_output_tokens"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&body); err != nil {
-		return nil, fmt.Errorf("models decode: %w", err)
+		return nil, nil, fmt.Errorf("models decode: %w", err)
 	}
 	if body.Data == nil {
-		return nil, errors.New("models response has no data array")
+		return nil, nil, errors.New("models response has no data array")
 	}
 	ids := make([]string, 0, len(*body.Data))
+	details := make([]ModelDetail, 0, len(*body.Data))
 	for _, m := range *body.Data {
 		ids = append(ids, m.ID)
+		if m.ContextWindow > 0 || m.MaxOutputTokens > 0 {
+			details = append(details, ModelDetail{
+				ID:              m.ID,
+				ContextWindow:   m.ContextWindow,
+				MaxOutputTokens: m.MaxOutputTokens,
+			})
+		}
 	}
-	return ids, nil
+	return ids, details, nil
 }
 
 func (b *Bridge) Reconcile(ctx context.Context) error {
@@ -553,7 +576,7 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 			continue
 		}
 
-		ids, err := b.fetchModels(ctx, snap.BaseURL, tok)
+		ids, rawDetails, err := b.fetchModels(ctx, snap.BaseURL, tok)
 		if err != nil {
 			// failed read = unknown: keep prior kind & leave provider state untouched
 			st.Kind = prev.Kind
@@ -561,6 +584,7 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 				st.Kind = "chat"
 			}
 			st.Models = prev.Models
+			st.ModelsDetail = prev.ModelsDetail
 			st.ModelsError = err.Error()
 			nextStatus[snap.ID] = st
 			continue
@@ -568,10 +592,24 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 
 		models := FilterModels(mf, ids)
 		allModels := allModelIDs(snap.ID, ids)
+		detailByID := map[string]ModelDetail{}
+		for _, d := range rawDetails {
+			if id := normalizeModelID(snap.ID, d.ID); id != "" {
+				d.ID = id
+				detailByID[id] = d
+			}
+		}
+		allDetails := make([]ModelDetail, 0, len(detailByID))
+		for _, id := range allModels {
+			if d, ok := detailByID[id]; ok {
+				allDetails = append(allDetails, d)
+			}
+		}
 		isEchoOnly := len(models) == 1 && models[0] == "echo" && snap.ForceKind != "chat"
 		if len(models) == 0 || isEchoOnly {
 			st.Kind = "service"
 			st.Models = models
+			st.ModelsDetail = nil
 			if err := turnOffOwned(snap.ID); err != nil {
 				st.ErrorCode = "provider_save_failed"
 				if firstErr == nil {
@@ -584,6 +622,7 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 
 		st.Kind = "chat"
 		st.Models = slices.Clone(allModels)
+		st.ModelsDetail = allDetails
 		st.ProviderID = BridgeProviderID(snap.ID)
 		existing, found := existingByID[st.ProviderID]
 		o, ownedByUs := workingOwned[snap.ID]

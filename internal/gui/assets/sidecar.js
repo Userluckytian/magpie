@@ -79,6 +79,9 @@ export function buildExposurePayload(id, selectedIds, matchText) {
 const GROUP_FOLD_KEY = "magpie.sidecarGroupCollapsed";
 
 const GLOBE_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c3 3 3 15 0 18-3-3-3-15 0-18z"/></svg>';
+const LIST_CHECKS_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 7 2 2 4-4"/><path d="m3 17 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>';
+const PENCIL_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+const TRASH_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
 
 let lastListJSON = "";
 let editingId = "";
@@ -86,6 +89,41 @@ let pollerStarted = false;
 let expOpenId = "";
 let expDraft = null;
 let sidecarModal = null;
+let rowFilter = "all";
+let deleteConfirmId = "";
+
+function fmtTokens(n) {
+  if (!n || n <= 0) return "";
+  if (n >= 1000000) {
+    const m = n / 1000000;
+    return Number.isInteger(m) ? m + "M" : m.toFixed(1) + "M";
+  }
+  if (n >= 1000) return Math.round(n / 1000) + "K";
+  return String(n);
+}
+
+function fmtTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function detailMap(list) {
+  const out = {};
+  for (const d of (Array.isArray(list) ? list : [])) {
+    if (d && d.id) out[d.id] = d;
+  }
+  return out;
+}
+
+function maxContextOf(list) {
+  let max = 0;
+  for (const d of (Array.isArray(list) ? list : [])) {
+    if ((d.context_window || 0) > max) max = d.context_window || 0;
+  }
+  return max;
+}
 
 function make(tag, cls, text) {
   const d = document.createElement(tag);
@@ -108,7 +146,10 @@ export function errorTextKey(code) {
     case "external_running": return "Already running under another host (stop it there first)";
     case "readonly_dir": return "provider.json is read-only here (Program Files is never modified)";
     case "provider_not_owned": return "This model source is no longer owned by this Sidecar plugin; refresh and retry";
-    case "bad_config": return "Invalid JSON in private config";
+    case "bad_config": return "Invalid JSON in provider.json";
+    case "save_failed": return "Could not save provider.json";
+    case "read_failed": return "Could not read provider.json";
+    case "delete_failed": return "Could not delete plugin";
     case "refresh_failed": return "Could not refresh models";
     default: return "";
   }
@@ -206,7 +247,7 @@ function buildExposureDialog(card, p) {
   panel.setAttribute("aria-labelledby", "sc-exp-title");
 
   const head = make("div", "sc-modal-head sc-exp-head");
-  const title = make("span", "sc-modal-title sc-exp-title", (p.name || p.id) + " · " + t("Exposed models"));
+  const title = make("span", "sc-modal-title sc-exp-title", t("Exposed models") + " · " + (p.name || p.id));
   title.id = "sc-exp-title";
   const refreshBtn = make("button", "text sc-exp-refresh", t("Refresh models"));
   refreshBtn.type = "button";
@@ -267,6 +308,7 @@ function buildExposureDialog(card, p) {
         : [];
       expDraft.avail = avail;
       expDraft.defaults = defList.length ? defList : avail.slice();
+      expDraft.details = detailMap(fresh && fresh.modelsDetail);
       expDraft.selected = new Set([...expDraft.selected].filter((m) => avail.includes(m)));
       expDraft.search = "";
       search.value = "";
@@ -347,6 +389,15 @@ function renderExposureItems(panel) {
       if (sum) sum.textContent = expDraft.selected.size + "/" + expDraft.avail.length;
     };
     lab.append(cb, make("span", "", id));
+    const d = expDraft.details ? expDraft.details[id] : null;
+    const ctx = fmtTokens(d && d.context_window);
+    const out = fmtTokens(d && d.max_output_tokens);
+    if (ctx || out) {
+      const meta = [];
+      if (ctx) meta.push(t("Context: {n} tokens", { n: ctx }));
+      if (out) meta.push(t("Output: up to {n} tokens", { n: out }));
+      lab.append(make("span", "sc-exp-item-meta", meta.join(" · ")));
+    }
     wrap.append(lab);
   }
   if (expDraft.avail.length === 0) {
@@ -365,7 +416,7 @@ function toggleExposurePanel(card, p, opener) {
   const shown = Array.isArray(p.exposedModels) ? p.exposedModels : avail;
   const sel = p.exposedNoModels ? [] : shown.filter((m) => avail.includes(m));
   expOpenId = p.id;
-  expDraft = { id: p.id, avail, defaults, selected: new Set(sel), matchText: Array.isArray(p.exposedMatch) ? p.exposedMatch.join(", ") : "", search: "" };
+  expDraft = { id: p.id, avail, defaults, details: detailMap(p.modelsDetail), selected: new Set(sel), matchText: Array.isArray(p.exposedMatch) ? p.exposedMatch.join(", ") : "", search: "" };
   const modal = buildExposureDialog(card, p);
   const panel = modal.querySelector(".sc-exp-panel");
   panel.querySelector(".sc-exp-match").value = expDraft.matchText;
@@ -466,7 +517,19 @@ function buildSkeleton(host) {
       rescanBtn.disabled = false;
     }
   };
-  dirRow.append(input, rescanBtn, saveDir);
+  const filter = make("select", "sc-filter");
+  filter.title = t("Status");
+  for (const value of ["all", "running", "need_config", "stopped", "error"]) {
+    const opt = make("option", "", "");
+    opt.value = value;
+    filter.append(opt);
+  }
+  filter.onchange = () => {
+    rowFilter = filter.value;
+    deleteConfirmId = "";
+    refreshSidecars(card, true).catch((err) => setMsg(card, errorText(err), true));
+  };
+  dirRow.append(input, filter, rescanBtn, saveDir);
 
   const msg = make("div", "sub sc-msg");
   msg.style.marginTop = "6px";
@@ -493,10 +556,37 @@ function paintSkeletonLabels(host) {
   if (dir) dir.placeholder = t("Folder of provider-serve plugins (empty to turn off)");
   if (q(".sc-dir-save")) q(".sc-dir-save").textContent = t("Save");
   if (q(".sc-rescan")) q(".sc-rescan").textContent = t("Refresh");
+  const filter = q(".sc-filter");
+  if (filter) {
+    const labels = { all: t("All"), running: t("Running"), need_config: t("Needs configuration"), stopped: t("Stopped"), error: t("Error") };
+    for (const opt of filter.options) opt.textContent = labels[opt.value] || opt.value;
+    filter.title = t("Status");
+  }
 }
 
-function buildEditorDialog(card, p, priv) {
-  const ro = p.configEditable === false;
+function jsonNameOf(json) {
+  try {
+    const o = JSON.parse(json);
+    return typeof o.name === "string" ? o.name : "";
+  } catch {
+    return "";
+  }
+}
+
+function applyJsonName(json, name) {
+  try {
+    const o = JSON.parse(json);
+    if (!o || typeof o !== "object" || Array.isArray(o)) return json;
+    o.name = name;
+    return JSON.stringify(o, null, 2);
+  } catch {
+    return json;
+  }
+}
+
+function buildEditorDialog(card, p, d) {
+  const ro = d.editable === false || p.configEditable === false;
+  const disk = typeof d.providerJson === "string" && d.providerJson.trim() ? d.providerJson : "{}";
   const modal = make("div", "sc-modal");
   const ed = make("div", "sc-dialog sc-editor");
   ed.setAttribute("role", "dialog");
@@ -504,9 +594,9 @@ function buildEditorDialog(card, p, priv) {
   ed.setAttribute("aria-labelledby", "sc-ed-title");
 
   const head = make("div", "sc-modal-head");
-  const edTitle = make("div", "sc-modal-title sc-ed-title", (p.name || p.id) + " · provider_private_configs");
+  const edTitle = make("div", "sc-modal-title sc-ed-title", t("Edit plugin") + " · " + p.id);
   edTitle.id = "sc-ed-title";
-  const xBtn = make("button", "sc-x sc-ed-close-x", "×");
+  const xBtn = make("button", "sc-x sc-ed-close sc-ed-close-x", "×");
   xBtn.type = "button";
   xBtn.title = t("Close");
   xBtn.setAttribute("aria-label", t("Close"));
@@ -515,39 +605,87 @@ function buildEditorDialog(card, p, priv) {
 
   const body = make("div", "sc-modal-body");
   const edRo = make("div", "sub sc-ed-ro", ro ? t("provider.json is read-only here (Program Files is never modified)") : "");
-  edRo.style.color = "var(--muted, #777)";
   edRo.style.display = ro ? "" : "none";
+
+  const nameField = make("div", "sc-ed-field");
+  nameField.append(make("label", "sc-ed-label", t("Display name")));
+  const nameInput = make("input", "sc-ed-input sc-ed-name");
+  nameInput.type = "text";
+  nameInput.value = jsonNameOf(disk) || d.name || p.name || p.id;
+  nameInput.disabled = ro;
+  nameField.append(nameInput, make("div", "sc-ed-hint", t("Writes the top-level name field in provider.json")));
+
+  const idField = make("div", "sc-ed-field");
+  idField.append(make("label", "sc-ed-label", t("Plugin ID (read-only)")));
+  const idInput = make("input", "sc-ed-input sc-ed-id");
+  idInput.type = "text";
+  idInput.value = p.id;
+  idInput.disabled = true;
+  idInput.readOnly = true;
+  idField.append(idInput);
+
+  const pathField = make("div", "sc-ed-field");
+  pathField.append(make("label", "sc-ed-label", t("Path (read-only)")));
+  const pathBox = make("div", "sc-ed-input sc-ed-path", d.path || p.path || "");
+  pathBox.title = d.path || p.path || "";
+  pathField.append(pathBox);
+
+  const jsonField = make("div", "sc-ed-field");
+  jsonField.append(make("label", "sc-ed-label", t("provider.json (full JSON)")));
   const ta = make("textarea", "sc-json");
-  ta.rows = 16;
+  ta.rows = 14;
   ta.spellcheck = false;
-  ta.value = JSON.stringify(priv || {}, null, 2);
+  ta.value = disk;
   ta.readOnly = ro;
+  jsonField.append(ta, make("div", "sc-ed-hint", t("Top-level id and entry are managed by the system; provider_private_configs is validated by the plugin.")));
+
   const err = make("div", "sub sc-msg sc-ed-msg");
   err.style.color = "var(--danger, #c0392b)";
-  body.append(edRo, ta, err);
+  body.append(edRo, nameField, idField, pathField, jsonField, err);
 
   const foot = make("div", "sc-modal-foot sc-ed-btns");
+  const resetBtn = make("button", "text sc-ed-reset", t("Reset to disk"));
+  resetBtn.type = "button";
+  resetBtn.disabled = ro;
+  const spacer = make("div");
+  spacer.style.flex = "1";
   const edSave = make("button", "text primary sc-ed-save", t("Save"));
   edSave.type = "button";
   edSave.disabled = ro;
-  const edClose = make("button", "text sc-ed-close", t("Close"));
-  edClose.type = "button";
-  foot.append(edSave, edClose);
+  foot.append(resetBtn, spacer, edSave);
   ed.append(head, body, foot);
   modal.append(ed);
 
-  edClose.onclick = () => closeSidecarModal();
+  nameInput.oninput = () => {
+    if (ro) return;
+    const next = applyJsonName(ta.value, nameInput.value);
+    if (next !== ta.value) ta.value = next;
+  };
+  resetBtn.onclick = () => {
+    ta.value = disk;
+    nameInput.value = jsonNameOf(disk) || d.name || p.name || p.id;
+    setMsg(ed, "", false);
+  };
   edSave.onclick = async () => {
-    if (edSave.disabled || !editingId) return;
+    if (edSave.disabled || ro) return;
     let parsed;
-    try { parsed = JSON.parse(ta.value); } catch { setMsg(ed, t("Invalid JSON in private config"), true); return; }
+    try {
+      parsed = JSON.parse(ta.value);
+    } catch {
+      setMsg(ed, t("Invalid JSON in provider.json"), true);
+      return;
+    }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setMsg(ed, t("Invalid JSON in private config"), true);
+      setMsg(ed, t("Invalid JSON in provider.json"), true);
+      return;
+    }
+    if (parsed.id !== p.id) {
+      setMsg(ed, t("The plugin id must stay {id}", { id: p.id }), true);
       return;
     }
     edSave.disabled = true;
     try {
-      await api("sidecar/config", { id: editingId, private: parsed });
+      await api("sidecar/config", { id: p.id, provider_json: ta.value });
       closeSidecarModal();
       setMsg(card, "", false);
       await refreshSidecars(card, true);
@@ -559,12 +697,12 @@ function buildEditorDialog(card, p, priv) {
   return modal;
 }
 
-async function openPrivateEditor(card, p, opener) {
+async function openConfigEditor(card, p, opener) {
   try {
     const d = await api("sidecar/config?id=" + encodeURIComponent(p.id));
     closeSidecarModal();
     editingId = p.id;
-    const modal = buildEditorDialog(card, p, d.private || {});
+    const modal = buildEditorDialog(card, p, d);
     showSidecarModal(modal, "config", p.id, opener);
     const ta = modal.querySelector(".sc-json");
     if (ta) ta.focus();
@@ -630,144 +768,106 @@ function drawRows(card, plugins, force) {
   if (!list) return;
   list.replaceChildren();
 
-  for (const p of plugins) {
-    const row = make("div", "sc-row");
-    row.dataset.id = p.id;
-    row.style.display = "flex";
-    row.style.alignItems = "center";
-    row.style.justifyContent = "space-between";
-    row.style.gap = "10px";
-    row.style.padding = "8px 10px";
-    row.style.marginBottom = "6px";
-    row.style.border = "1px solid var(--border, rgba(128,128,128,.22))";
-    row.style.borderRadius = "10px";
-
-    const icon = make("span", "sc-ic", ((p.name || p.id || "?").trim().charAt(0) || "?").toUpperCase());
-    icon.style.flexShrink = "0";
-    icon.style.width = "30px";
-    icon.style.height = "30px";
-    icon.style.borderRadius = "8px";
-    icon.style.display = "inline-flex";
-    icon.style.alignItems = "center";
-    icon.style.justifyContent = "center";
-    icon.style.fontWeight = "600";
-    icon.style.background = "var(--soft-bg, rgba(128,128,128,.14))";
-    icon.style.color = "var(--muted, #555)";
-
-    const who = make("div", "who");
-    who.style.flex = "1";
-    who.style.minWidth = "0";
-    const name = make("div", "name", p.name || p.id);
-    if (p.version) name.append(" ", make("span", "sub sc-ver", "v" + p.version));
-    name.append(" ", make("span", "badge", p.kind === "service" ? t("Service") : t("Chat")));
-
-    const subWrap = make("div", "sub sc-sub");
-    subWrap.style.display = "flex";
-    subWrap.style.alignItems = "center";
-    subWrap.style.gap = "6px";
-    const dot = make("span", "sc-dot");
-    dot.style.width = "7px";
-    dot.style.height = "7px";
-    dot.style.borderRadius = "50%";
-    dot.style.flexShrink = "0";
-    dot.style.background = dotColor(p.state);
-    const pair = exposurePair(p);
-    let sub = stateText(p.state);
-    if (p.state === "running" && p.kind === "chat") sub += " · " + pair.exposed + "/" + pair.total;
-    else if (p.modelsError) sub += " · " + t("Error") + ": " + p.modelsError;
-    const subText = make("span", "sc-sub-text", sub);
-    subWrap.append(dot, subText);
-    if (p.detail) subWrap.title = p.detail;
-    else if (p.state === "running" && p.kind === "chat") subWrap.title = pair.exposed + " / " + pair.total;
-    who.append(name, subWrap);
-
-    const acts = make("div", "sc-acts");
-    acts.style.display = "flex";
-    acts.style.gap = "6px";
-    acts.style.alignItems = "center";
-    acts.style.flexShrink = "0";
-
-    if (!isActiveState(p.state)) {
-      const bStart = make("button", "text sc-start", t("Start"));
-      bStart.type = "button";
-      bStart.onclick = async (ev) => {
-        ev.stopPropagation();
-        bStart.disabled = true;
-        try {
-          await api("sidecar/start", { id: p.id });
-          setMsg(card, "", false);
-          await refreshSidecars(card, true);
-        } catch (err) {
-          setMsg(card, errorText(err), true);
-        } finally {
-          bStart.disabled = false;
-        }
-      };
-      acts.append(bStart);
-    } else {
-      const bStop = make("button", "text sc-stop", t("Stop"));
-      bStop.type = "button";
-      bStop.onclick = async (ev) => {
-        ev.stopPropagation();
-        bStop.disabled = true;
-        try {
-          await api("sidecar/stop", { id: p.id });
-          await refreshSidecars(card, true);
-        } catch (err) {
-          setMsg(card, errorText(err), true);
-        } finally {
-          bStop.disabled = false;
-        }
-      };
-      acts.append(bStop);
+  const matches = (p) => {
+    switch (rowFilter) {
+      case "running": return p.state === "running";
+      case "need_config": return p.state === "need_config";
+      case "stopped": return p.state === "stopped";
+      case "error": return p.state === "error" || p.state === "conflict";
+      default: return true;
     }
+  };
+  const visible = plugins.filter(matches);
+  if (visible.length === 0) {
+    const text = plugins.length === 0 ? t("No sidecar plugins found in this folder") : t("No plugins match this filter");
+    list.append(make("div", "sc-list-empty", text));
+    return;
+  }
+
+  for (const p of visible) {
+    const row = make("div", "sc-row" + (p.state === "stopped" ? " sc-row-off" : ""));
+    row.dataset.id = p.id;
+
+    const main = make("div", "sc-row-main");
+    const left = make("div", "sc-row-left");
+
+    const title = make("div", "sc-row-title");
+    title.append(make("span", "sc-name", p.name || p.id));
+    title.append(make("span", "sc-chip sc-chip-mono", p.id));
+    const badgeState = ["running", "starting", "need_config", "stopped", "conflict", "error"].includes(p.state) ? p.state : "error";
+    title.append(make("span", "sc-badge sc-badge-" + badgeState, stateText(p.state)));
+    if (p.version) title.append(make("span", "sc-chip", "v" + p.version));
+    if (p.kind === "service") title.append(make("span", "sc-chip", t("Service")));
+    left.append(title);
+
+    if (p.path) {
+      const pathEl = make("div", "sc-row-path", p.path);
+      pathEl.title = p.path;
+      left.append(pathEl);
+    }
+
+    const stats = make("div", "sc-row-stats sc-sub-text");
+    const total = Array.isArray(p.models) ? p.models.length : 0;
+    const exposed = typeof p.exposedCount === "number" ? p.exposedCount : total;
+    const parts = [t("{n} models", { n: total })];
+    if (p.kind === "chat") parts.push(t("{n} exposed", { n: exposed }));
+    if (Array.isArray(p.defaultModels) && p.defaultModels.length > 0 && p.defaultModels.length < total) {
+      parts.push(t("Whitelist {n}", { n: p.defaultModels.length }));
+    }
+    const maxCtx = maxContextOf(p.modelsDetail);
+    if (maxCtx > 0) parts.push(t("Context: {n} tokens", { n: fmtTokens(maxCtx) }));
+    if (p.startedAt) parts.push(t("Started {time}", { time: fmtTime(p.startedAt) }));
+    if (p.restartCount > 0) parts.push(t("Restarted {n} times", { n: p.restartCount }));
+    stats.append(document.createTextNode(parts.join(" · ")));
+    const errText = p.modelsError || ((p.state === "error" || p.state === "conflict") ? (p.detail || p.errorCode) : "");
+    if (errText) stats.append(make("span", "sc-row-err", " · " + errText));
+    if (p.detail || p.modelsError) stats.title = p.modelsError || p.detail;
+    left.append(stats);
 
     if (p.kind === "chat" && p.providerId && p.providerExists) {
       const bGo = make("button", "text sc-goto-provider", t("View provider") + " →");
       bGo.type = "button";
+      bGo.style.alignSelf = "flex-start";
       bGo.onclick = async (ev) => {
         ev.stopPropagation();
         bGo.disabled = true;
         try { await gotoSidecarProvider(p, ev); } finally { bGo.disabled = false; }
       };
-      acts.append(bGo);
+      left.append(bGo);
     }
 
-    if (p.kind === "chat" && p.state === "running" && p.providerId) {
-      const bExp = make("button", "text sc-exp-btn", t("Exposed models"));
-      bExp.type = "button";
-      bExp.onclick = (ev) => {
-        ev.stopPropagation();
-        toggleExposurePanel(card, p, bExp);
-      };
-      acts.append(bExp);
-    }
-
-    const bCfg = make("button", "text sc-edit", t("Edit"));
-    bCfg.type = "button";
-    bCfg.onclick = async (ev) => {
+    const acts = make("div", "sc-row-acts");
+    const active = isActiveState(p.state);
+    const sw = make("button", "sc-toggle");
+    sw.type = "button";
+    sw.setAttribute("role", "switch");
+    sw.setAttribute("aria-checked", active ? "true" : "false");
+    sw.title = active ? t("Stop") : t("Start");
+    sw.setAttribute("aria-label", sw.title);
+    sw.onclick = async (ev) => {
       ev.stopPropagation();
-      await openPrivateEditor(card, p, bCfg);
+      sw.disabled = true;
+      try {
+        if (active) await api("sidecar/stop", { id: p.id });
+        else {
+          await api("sidecar/start", { id: p.id });
+          setMsg(card, "", false);
+        }
+        await refreshSidecars(card, true);
+      } catch (err) {
+        setMsg(card, errorText(err), true);
+      } finally {
+        sw.disabled = false;
+      }
     };
-    acts.append(bCfg);
+    acts.append(sw);
 
-    const bGlobe = make("button", "sc-globe");
+    const bGlobe = make("button", "sc-globe sc-icon-btn");
     bGlobe.type = "button";
     bGlobe.innerHTML = GLOBE_ICON;
-    bGlobe.style.width = "28px";
-    bGlobe.style.height = "28px";
-    bGlobe.style.padding = "0";
-    bGlobe.style.borderRadius = "50%";
-    bGlobe.style.border = "1px solid var(--border, rgba(128,128,128,.35))";
-    bGlobe.style.background = "transparent";
-    bGlobe.style.display = "inline-flex";
-    bGlobe.style.alignItems = "center";
-    bGlobe.style.justifyContent = "center";
-    bGlobe.style.cursor = "pointer";
     bGlobe.title = t("Open sidecar panel");
     bGlobe.setAttribute("aria-label", t("Open sidecar panel"));
     bGlobe.disabled = !canOpenPanel(p);
-    bGlobe.style.opacity = bGlobe.disabled ? "0.45" : "1";
     bGlobe.onclick = async (ev) => {
       ev.stopPropagation();
       if (!canOpenPanel(p)) return;
@@ -779,12 +879,80 @@ function drawRows(card, plugins, force) {
       } catch (err) {
         setMsg(card, errorText(err), true);
       } finally {
-        bGlobe.disabled = false;
+        bGlobe.disabled = !canOpenPanel(p);
       }
     };
     acts.append(bGlobe);
 
-    row.append(icon, who, acts);
+    if (p.kind === "chat" && p.providerId) {
+      const bExp = make("button", "sc-exp-btn sc-icon-btn");
+      bExp.type = "button";
+      bExp.innerHTML = LIST_CHECKS_ICON;
+      bExp.title = t("Exposed models");
+      bExp.setAttribute("aria-label", t("Exposed models"));
+      bExp.disabled = p.state !== "running";
+      bExp.onclick = (ev) => {
+        ev.stopPropagation();
+        if (bExp.disabled) return;
+        toggleExposurePanel(card, p, bExp);
+      };
+      acts.append(bExp);
+    }
+
+    const bCfg = make("button", "sc-edit sc-icon-btn");
+    bCfg.type = "button";
+    bCfg.innerHTML = PENCIL_ICON;
+    bCfg.title = t("Edit");
+    bCfg.setAttribute("aria-label", t("Edit"));
+    bCfg.onclick = async (ev) => {
+      ev.stopPropagation();
+      await openConfigEditor(card, p, bCfg);
+    };
+    acts.append(bCfg);
+
+    const bDel = make("button", "sc-delete-btn sc-icon-btn");
+    bDel.type = "button";
+    bDel.innerHTML = TRASH_ICON;
+    bDel.disabled = !p.configEditable;
+    bDel.title = bDel.disabled ? t("Delete is unavailable in a read-only folder") : t("Delete");
+    bDel.setAttribute("aria-label", bDel.title);
+    bDel.onclick = (ev) => {
+      ev.stopPropagation();
+      if (bDel.disabled) return;
+      deleteConfirmId = deleteConfirmId === p.id ? "" : p.id;
+      drawRows(card, plugins, true);
+    };
+    acts.append(bDel);
+
+    main.append(left, acts);
+    row.append(main);
+
+    if (deleteConfirmId === p.id) {
+      const confirm = make("div", "sc-delete-confirm");
+      confirm.append(make("span", "sc-delete-text", t("Delete plugin {id}? This stops it and deletes the whole folder (provider.json, the app and data). It cannot be undone.", { id: p.id })));
+      const btns = make("div", "sc-delete-actions");
+      const yes = make("button", "sc-delete-yes", t("Delete"));
+      yes.type = "button";
+      yes.onclick = async () => {
+        yes.disabled = true;
+        try {
+          await api("sidecar/delete", { id: p.id });
+          deleteConfirmId = "";
+          setMsg(card, "", false);
+          await refreshSidecars(card, true);
+        } catch (err) {
+          setMsg(card, errorText(err), true);
+          yes.disabled = false;
+        }
+      };
+      const no = make("button", "sc-delete-no", t("Cancel"));
+      no.type = "button";
+      no.onclick = () => { deleteConfirmId = ""; drawRows(card, plugins, true); };
+      btns.append(yes, no);
+      confirm.append(btns);
+      row.append(confirm);
+    }
+
     list.append(row);
   }
 }

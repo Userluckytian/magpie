@@ -162,6 +162,39 @@ func TestBridgeLauncherAndEchoServiceNotChatProviders(t *testing.T) {
 	}
 }
 
+func TestBridgeRecordsModelContextMetadata(t *testing.T) {
+	isolateProviders(t)
+	h := newFakeHost()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
+			{"id": "plug/m1", "context_window": 128000, "max_output_tokens": 16000},
+			{"id": "m2"},
+			{"id": "m3", "context_window": 64000},
+		}})
+	}))
+	defer srv.Close()
+	h.put(sidecarhost.Snapshot{ID: "plug", Name: "Plug", State: sidecarhost.StateRunning, BaseURL: srv.URL},
+		sidecarhost.Manifest{ID: "plug", ExposeAll: true, Private: map[string]any{}}, "tok")
+	b := newTestBridge(t, h)
+	if err := b.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st := b.Status("plug")
+	if st.Kind != "chat" || len(st.ModelsDetail) != 2 {
+		t.Fatalf("expected two models with metadata, got %+v", st)
+	}
+	if st.ModelsDetail[0] != (ModelDetail{ID: "m1", ContextWindow: 128000, MaxOutputTokens: 16000}) {
+		t.Fatalf("first detail not normalized/parsed: %+v", st.ModelsDetail[0])
+	}
+	if st.ModelsDetail[1] != (ModelDetail{ID: "m3", ContextWindow: 64000}) {
+		t.Fatalf("second detail not normalized/parsed: %+v", st.ModelsDetail[1])
+	}
+}
+
 func TestBridgeModelsFetchFailureIsUnknownNotService(t *testing.T) {
 	isolateProviders(t)
 	h := newFakeHost()

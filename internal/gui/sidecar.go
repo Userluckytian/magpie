@@ -31,7 +31,10 @@ type sidecarManager interface {
 	List() []sidecarhost.Snapshot
 	Get(id string) (sidecarhost.Snapshot, bool)
 	ManifestFor(id string) (sidecarhost.Manifest, bool)
+	RawConfig(id string) (string, string, error)
+	SaveConfigJSON(id, content string) error
 	SavePrivateConfig(id string, private map[string]any) error
+	Delete(ctx context.Context, id string) error
 	ConfigEditable(id string) bool
 }
 
@@ -189,31 +192,36 @@ func sidecarRouteTable(mux *http.ServeMux, get func() *sidecarController) {
 	mux.HandleFunc("POST /api/sidecar/open-panel", func(w http.ResponseWriter, r *http.Request) { get().handleOpenPanel(w, r) })
 	mux.HandleFunc("POST /api/sidecar/models", func(w http.ResponseWriter, r *http.Request) { get().handleModelsSave(w, r) })
 	mux.HandleFunc("POST /api/sidecar/refresh-models", func(w http.ResponseWriter, r *http.Request) { get().handleRefreshModels(w, r) })
+	mux.HandleFunc("POST /api/sidecar/delete", func(w http.ResponseWriter, r *http.Request) { get().handleDelete(w, r) })
 }
 
 type sidecarRow struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Version         string   `json:"version"`
-	Kind            string   `json:"kind"`
-	State           string   `json:"state"`
-	Port            int      `json:"port"`
-	BaseURL         string   `json:"baseUrl,omitempty"`
-	PanelURL        string   `json:"panelUrl,omitempty"`
-	PanelAvailable  bool     `json:"panelAvailable"`
-	ErrorCode       string   `json:"errorCode,omitempty"`
-	Detail          string   `json:"detail,omitempty"`
-	EnabledByUser   bool     `json:"enabledByUser"`
-	Models          []string `json:"models,omitempty"`
-	DefaultModels   []string `json:"defaultModels"`
-	ModelsError     string   `json:"modelsError,omitempty"`
-	ProviderID      string   `json:"providerId,omitempty"`
-	ConfigEditable  bool     `json:"configEditable"`
-	ExposedModels   []string `json:"exposedModels"`
-	ExposedCount    int      `json:"exposedCount"`
-	ExposedNoModels bool     `json:"exposedNoModels"`
-	ExposedMatch    []string `json:"exposedMatch"`
-	ProviderExists  bool     `json:"providerExists"`
+	ID              string                      `json:"id"`
+	Name            string                      `json:"name"`
+	Version         string                      `json:"version"`
+	Kind            string                      `json:"kind"`
+	State           string                      `json:"state"`
+	Port            int                         `json:"port"`
+	BaseURL         string                      `json:"baseUrl,omitempty"`
+	PanelURL        string                      `json:"panelUrl,omitempty"`
+	PanelAvailable  bool                        `json:"panelAvailable"`
+	ErrorCode       string                      `json:"errorCode,omitempty"`
+	Detail          string                      `json:"detail,omitempty"`
+	EnabledByUser   bool                        `json:"enabledByUser"`
+	Models          []string                    `json:"models,omitempty"`
+	ModelsDetail    []sidecarbridge.ModelDetail `json:"modelsDetail,omitempty"`
+	DefaultModels   []string                    `json:"defaultModels"`
+	ModelsError     string                      `json:"modelsError,omitempty"`
+	ProviderID      string                      `json:"providerId,omitempty"`
+	Path            string                      `json:"path,omitempty"`
+	StartedAt       string                      `json:"startedAt,omitempty"`
+	RestartCount    int                         `json:"restartCount"`
+	ConfigEditable  bool                        `json:"configEditable"`
+	ExposedModels   []string                    `json:"exposedModels"`
+	ExposedCount    int                         `json:"exposedCount"`
+	ExposedNoModels bool                        `json:"exposedNoModels"`
+	ExposedMatch    []string                    `json:"exposedMatch"`
+	ProviderExists  bool                        `json:"providerExists"`
 }
 
 func (c *sidecarController) failedInit(w http.ResponseWriter) bool {
@@ -257,7 +265,9 @@ func (c *sidecarController) rowOf(s sidecarhost.Snapshot) sidecarRow {
 		}
 	}
 	defaults := append([]string{}, st.Models...)
+	path := ""
 	if mf, ok := c.mgr.ManifestFor(s.ID); ok {
+		path = mf.Dir
 		defaults = sidecarbridge.FilterModels(mf, st.Models)
 	}
 	if defaults == nil {
@@ -268,7 +278,9 @@ func (c *sidecarController) rowOf(s sidecarhost.Snapshot) sidecarRow {
 		Port: s.Port, BaseURL: s.BaseURL, PanelURL: s.PanelURL,
 		PanelAvailable: s.State == sidecarhost.StateRunning && s.PanelURL != "",
 		ErrorCode:      s.ErrorCode, Detail: s.Detail, EnabledByUser: s.EnabledByUser,
-		Models: st.Models, DefaultModels: defaults, ModelsError: st.ModelsError, ProviderID: st.ProviderID,
+		Models: st.Models, ModelsDetail: st.ModelsDetail, DefaultModels: defaults,
+		ModelsError: st.ModelsError, ProviderID: st.ProviderID, Path: path,
+		StartedAt: s.StartedAt, RestartCount: s.RestartCount,
 		ConfigEditable: c.mgr.ConfigEditable(s.ID), ExposedModels: exp, ExposedCount: len(exp),
 		ExposedNoModels: exNo, ExposedMatch: exMatch, ProviderExists: provExists,
 	}
@@ -354,7 +366,15 @@ func (c *sidecarController) handleConfigRead(w http.ResponseWriter, r *http.Requ
 		writeSidecarError(w, http.StatusNotFound, "unknown_plugin", "")
 		return
 	}
-	writeJSON(w, map[string]any{"id": id, "private": mf.Private})
+	raw, path, err := c.mgr.RawConfig(id)
+	if err != nil {
+		writeSidecarError(w, http.StatusInternalServerError, "read_failed", err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{
+		"id": id, "name": mf.Name, "version": mf.Version, "path": path,
+		"private": mf.Private, "providerJson": raw, "editable": c.mgr.ConfigEditable(id),
+	})
 }
 
 func (c *sidecarController) handleConfigSave(w http.ResponseWriter, r *http.Request) {
@@ -362,8 +382,9 @@ func (c *sidecarController) handleConfigSave(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var in struct {
-		ID      string         `json:"id"`
-		Private map[string]any `json:"private"`
+		ID           string         `json:"id"`
+		Private      map[string]any `json:"private"`
+		ProviderJSON *string        `json:"provider_json"`
 	}
 	if !decodeSidecarBody(w, r, &in) || in.ID == "" {
 		writeSidecarError(w, http.StatusBadRequest, "bad_config", "")
@@ -373,7 +394,17 @@ func (c *sidecarController) handleConfigSave(w http.ResponseWriter, r *http.Requ
 		writeSidecarError(w, http.StatusNotFound, "unknown_plugin", "")
 		return
 	}
-	if err := c.mgr.SavePrivateConfig(in.ID, in.Private); err != nil {
+	var err error
+	switch {
+	case in.ProviderJSON != nil:
+		err = c.mgr.SaveConfigJSON(in.ID, *in.ProviderJSON)
+	case in.Private != nil:
+		err = c.mgr.SavePrivateConfig(in.ID, in.Private)
+	default:
+		writeSidecarError(w, http.StatusBadRequest, "bad_config", "")
+		return
+	}
+	if err != nil {
 		if errors.Is(err, sidecarhost.ErrReadOnlyDir) {
 			writeSidecarError(w, http.StatusForbidden, "readonly_dir", "")
 			return
@@ -382,7 +413,8 @@ func (c *sidecarController) handleConfigSave(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	c.bridge.Notify()
-	writeJSON(w, map[string]bool{"ok": true})
+	s, _ := c.mgr.Get(in.ID)
+	writeJSON(w, map[string]any{"ok": true, "plugin": c.rowOf(s)})
 }
 
 func (c *sidecarController) handleOpenPanel(w http.ResponseWriter, r *http.Request) {
@@ -444,6 +476,34 @@ func (c *sidecarController) handleRefreshModels(w http.ResponseWriter, r *http.R
 		s = fresh
 	}
 	writeJSON(w, map[string]any{"ok": true, "plugin": c.rowOf(s)})
+}
+
+func (c *sidecarController) handleDelete(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !decodeSidecarBody(w, r, &in) || strings.TrimSpace(in.ID) == "" {
+		writeSidecarError(w, http.StatusBadRequest, "bad_request", "")
+		return
+	}
+	if _, ok := c.mgr.ManifestFor(in.ID); !ok {
+		writeSidecarError(w, http.StatusNotFound, "unknown_plugin", "")
+		return
+	}
+	if err := c.mgr.Delete(r.Context(), in.ID); err != nil {
+		switch {
+		case errors.Is(err, sidecarhost.ErrReadOnlyDir):
+			writeSidecarError(w, http.StatusForbidden, "readonly_dir", "")
+		default:
+			writeSidecarError(w, http.StatusBadRequest, "delete_failed", err.Error())
+		}
+		return
+	}
+	c.bridge.Notify()
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (c *sidecarController) handleModelsSave(w http.ResponseWriter, r *http.Request) {

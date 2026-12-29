@@ -2,6 +2,7 @@ package sidecarhost
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -69,18 +70,20 @@ type instance struct {
 	enabledByUser bool
 	forceKind     string
 
-	state     string
-	port      int
-	baseURL   string
-	token     string
-	pid       int
-	tr        *proc.Tree
-	errCode   string
-	detail    string
-	gen       uint64
-	wantRun   bool
-	cancel    context.CancelFunc
-	cycleDone chan struct{}
+	state        string
+	port         int
+	baseURL      string
+	token        string
+	pid          int
+	tr           *proc.Tree
+	errCode      string
+	detail       string
+	startedAt    time.Time
+	restartCount int
+	gen          uint64
+	wantRun      bool
+	cancel       context.CancelFunc
+	cycleDone    chan struct{}
 }
 
 type Manager struct {
@@ -332,12 +335,17 @@ func (m *Manager) snapshotLocked(it *instance) Snapshot {
 		runningBase = it.baseURL
 		purl = it.m.PanelBaseURL(it.baseURL)
 	}
+	startedAt := ""
+	if !it.startedAt.IsZero() {
+		startedAt = it.startedAt.Format(time.RFC3339)
+	}
 	return Snapshot{
 		ID: it.id, Name: it.m.Name, Version: it.m.Version, State: it.state,
 		Port: it.port, BaseURL: runningBase, PanelURL: purl,
 		ErrorCode: it.errCode, Detail: it.detail, PID: it.pid,
 		EnabledByUser: it.enabledByUser, ForceKind: it.forceKind,
 		ExposeAll: it.m.ExposeAll, ExposedModels: slices.Clone(it.m.ExposedModels),
+		StartedAt: startedAt, RestartCount: it.restartCount,
 	}
 }
 
@@ -487,6 +495,8 @@ func (m *Manager) Start(ctx context.Context, id string) (Snapshot, error) {
 	it.tr = nil
 	it.errCode = ""
 	it.detail = ""
+	it.startedAt = time.Time{}
+	it.restartCount = 0
 	it.cancel = cancel
 	it.cycleDone = done
 	m.mu.Unlock()
@@ -660,6 +670,103 @@ func (m *Manager) SavePrivateConfig(id string, private map[string]any) error {
 	return nil
 }
 
+// RawConfig returns the plugin's provider.json text (BOM stripped) and its
+// absolute path for the Edit dialog. Callers must only expose it after an
+// explicit user click, as it contains provider_private_configs.
+func (m *Manager) RawConfig(id string) (string, string, error) {
+	m.mu.Lock()
+	it, ok := m.items[id]
+	if !ok {
+		m.mu.Unlock()
+		return "", "", fmt.Errorf("unknown sidecar plugin %q", id)
+	}
+	dir := it.m.Dir
+	m.mu.Unlock()
+	target := filepath.Join(dir, "provider.json")
+	b, err := os.ReadFile(target)
+	if err != nil {
+		return "", target, fmt.Errorf("read provider.json: %w", err)
+	}
+	b = bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf})
+	return string(b), target, nil
+}
+
+// SaveConfigJSON writes a full edited provider.json (opencode2api-style Edit)
+// after validating it, then refreshes the in-memory manifest.
+// Delete stops the plugin (if running) and removes its whole directory. It
+// refuses Program Files and readOnlyRoots like every other write path.
+func (m *Manager) Delete(ctx context.Context, id string) error {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
+	m.mu.Lock()
+	it, ok := m.items[id]
+	if !ok {
+		m.mu.Unlock()
+		return fmt.Errorf("unknown sidecar plugin %q", id)
+	}
+	dir := it.m.Dir
+	m.mu.Unlock()
+	if !PrivateConfigEditable(dir, m.deps.ReadOnlyRoots) {
+		return ErrReadOnlyDir
+	}
+	if _, err := m.stopOne(ctx, id); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("delete plugin directory: %w", err)
+	}
+	if err := m.removeSetting(id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	delete(m.items, id)
+	delete(m.settings, id)
+	m.mu.Unlock()
+	m.notify()
+	return nil
+}
+
+func (m *Manager) removeSetting(id string) error {
+	m.cfgMu.Lock()
+	defer m.cfgMu.Unlock()
+	fresh, err := LoadConfig(m.cfgPath)
+	if err != nil {
+		return err
+	}
+	delete(fresh.Plugins, id)
+	if fresh.Plugins == nil {
+		fresh.Plugins = map[string]PluginSetting{}
+	}
+	return m.saveConfig(m.cfgPath, fresh)
+}
+
+func (m *Manager) SaveConfigJSON(id, content string) error {
+	m.mu.Lock()
+	it, ok := m.items[id]
+	if !ok {
+		m.mu.Unlock()
+		return fmt.Errorf("unknown sidecar plugin %q", id)
+	}
+	dir := it.m.Dir
+	m.mu.Unlock()
+
+	if err := SaveConfigJSON(dir, content, m.deps.ReadOnlyRoots); err != nil {
+		return err
+	}
+	mf, err := LoadManifest(dir)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if cur, ok := m.items[id]; ok {
+		cur.m = mf
+	}
+	m.mu.Unlock()
+	m.notify()
+	return nil
+}
+
 func (m *Manager) wantRunCurrent(it *instance, gen uint64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -695,6 +802,7 @@ func (m *Manager) supervise(ctx context.Context, it *instance, gen uint64, done 
 				it.cancel = nil
 				it.errCode = ""
 				it.detail = ""
+				it.startedAt = time.Time{}
 			}
 			m.mu.Unlock()
 			m.notify()
@@ -711,6 +819,10 @@ func (m *Manager) supervise(ctx context.Context, it *instance, gen uint64, done 
 			it.token = ""
 			it.pid = 0
 			it.tr = nil
+			it.startedAt = time.Time{}
+			if res.kind != "startfail" {
+				it.restartCount++
+			}
 		}
 		m.mu.Unlock()
 		m.notify()
@@ -904,6 +1016,7 @@ func (m *Manager) runChildOnce(ctx context.Context, it *instance, gen uint64, ma
 						it.token = token
 						it.errCode = ""
 						it.detail = ""
+						it.startedAt = time.Now()
 					}
 					m.mu.Unlock()
 					if timerC != nil {

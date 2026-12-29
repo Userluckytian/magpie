@@ -21,11 +21,17 @@ func LoadManifest(dir string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("manifest dir: %w", err)
 	}
 	abs = filepath.Clean(abs)
-	baseDir := filepath.Base(abs)
 	b, err := os.ReadFile(filepath.Join(abs, "provider.json"))
 	if err != nil {
 		return Manifest{}, fmt.Errorf("read provider.json: %w", err)
 	}
+	return parseManifest(abs, b)
+}
+
+// parseManifest validates provider.json bytes against its directory before
+// anything is written or loaded.
+func parseManifest(abs string, b []byte) (Manifest, error) {
+	baseDir := filepath.Base(abs)
 	b = bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf})
 	var raw struct {
 		ID            string         `json:"id"`

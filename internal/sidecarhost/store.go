@@ -73,6 +73,37 @@ func PrivateConfigEditable(dir string, readOnlyRoots []string) bool {
 	return true
 }
 
+// SaveConfigJSON validates and writes a full edited provider.json (the
+// opencode2api-style Edit dialog). It refuses Program Files / readOnlyRoots
+// with ErrReadOnlyDir, validates id/entry/api_version against dir before
+// writing, backs up the previous file and never adds a UTF-8 BOM.
+func SaveConfigJSON(dir, content string, readOnlyRoots []string) error {
+	if !PrivateConfigEditable(dir, readOnlyRoots) {
+		return ErrReadOnlyDir
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	abs = filepath.Clean(abs)
+	data := bytes.TrimPrefix([]byte(content), []byte{0xef, 0xbb, 0xbf})
+	if len(bytes.TrimSpace(data)) == 0 {
+		return errors.New("provider.json is empty")
+	}
+	if _, err := parseManifest(abs, data); err != nil {
+		return fmt.Errorf("provider.json invalid: %w", err)
+	}
+	target := filepath.Join(abs, "provider.json")
+	b, err := os.ReadFile(target)
+	if err != nil {
+		return fmt.Errorf("read provider.json: %w", err)
+	}
+	if err := writeAtomic(target+".bak-sidecar", b, 0o600); err != nil {
+		return fmt.Errorf("write provider.json backup: %w", err)
+	}
+	return writeAtomic(target, data, 0o600)
+}
+
 func SavePrivateConfig(dir string, private map[string]any, readOnlyRoots []string) error {
 	if !PrivateConfigEditable(dir, readOnlyRoots) {
 		return ErrReadOnlyDir

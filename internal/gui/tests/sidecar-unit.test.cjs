@@ -58,6 +58,10 @@ test("errorTextKey maps provider_not_owned to ownership message, not Program Fil
   assert.equal(m.errorTextKey("readonly_dir"), "provider.json is read-only here (Program Files is never modified)");
   assert.equal(m.errorTextKey("port_conflict"), "Port conflict: port is already in use (stop the plugin in its other host first)");
   assert.equal(m.errorTextKey("refresh_failed"), "Could not refresh models");
+  assert.equal(m.errorTextKey("bad_config"), "Invalid JSON in provider.json");
+  assert.equal(m.errorTextKey("save_failed"), "Could not save provider.json");
+  assert.equal(m.errorTextKey("read_failed"), "Could not read provider.json");
+  assert.equal(m.errorTextKey("delete_failed"), "Could not delete plugin");
   assert.equal(m.errorTextKey("unknown-code"), "");
 });
 
@@ -73,6 +77,26 @@ test("all Sidecar i18n keys exist in each of the 5 core language dictionaries", 
     "This model source is no longer owned by this Sidecar plugin; refresh and retry",
     "Manage sidecar plugin",
     "Connection managed by Sidecar plugin",
+    "No sidecar plugins found in this folder",
+    "No plugins match this filter",
+    "{n} exposed",
+    "Whitelist {n}",
+    "Started {time}",
+    "Restarted {n} times",
+    "Delete is unavailable in a read-only folder",
+    "Delete plugin {id}? This stops it and deletes the whole folder (provider.json, the app and data). It cannot be undone.",
+    "Edit plugin",
+    "Writes the top-level name field in provider.json",
+    "Plugin ID (read-only)",
+    "Path (read-only)",
+    "provider.json (full JSON)",
+    "Top-level id and entry are managed by the system; provider_private_configs is validated by the plugin.",
+    "Reset to disk",
+    "Invalid JSON in provider.json",
+    "The plugin id must stay {id}",
+    "Could not save provider.json",
+    "Could not read provider.json",
+    "Could not delete plugin",
   ];
   for (const lang of ["zh", "zh-TW", "ja", "de", "ko"]) {
     assert(core && typeof core[lang] === "object", "core i18n dictionary missing language block " + lang);

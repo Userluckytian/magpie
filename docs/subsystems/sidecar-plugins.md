@@ -18,12 +18,12 @@ Nothing in this subsystem is registered in `plugins.json`, `plugins.yml`,
 | Part | Responsibility | Source of truth / code |
 | --- | --- | --- |
 | Manifest & loopback URL rules | Parse `<id>/provider.json`; validate `id == directory name`, `api_version == 1`, `filepath.IsLocal(entry)` and existing non-directory entry file; strip UTF-8 BOM on read; `expose_all` defaults to `true` when omitted; compute loopback panel base URL | [`manifest.go`](../../internal/sidecarhost/manifest.go) (`LoadManifest`, `Manifest.PanelBaseURL`, `PrivatePorts`, `IsLauncher`, `IsSafeLoopbackURL`) |
-| Atomic state & private config writes | Read/write magpie's own `sidecar.json` (`PluginsDir` defaults to `""`); atomically replace `provider_private_configs` with a `.bak-sidecar` backup, UTF-8 without BOM, mode 0600; refuse `Program Files` / `readOnlyRoots` paths with `ErrReadOnlyDir`; corrupt JSON is never overwritten | [`store.go`](../../internal/sidecarhost/store.go) (`LoadConfig`, `SaveConfig`, `SavePrivateConfig`, `writeAtomic`, `isProgramFilesPath`) |
+| Atomic state and plugin config writes | Read/write magpie's own `sidecar.json` (`PluginsDir` defaults to `""`); atomically write a validated full `provider.json` (`SaveConfigJSON`, used by the C-style Edit dialog) or replace just `provider_private_configs` (`SavePrivateConfig`), both with a `.bak-sidecar` backup, UTF-8 without BOM, mode 0600; refuse `Program Files` / `readOnlyRoots` paths with `ErrReadOnlyDir`; corrupt JSON is never overwritten | [`store.go`](../../internal/sidecarhost/store.go) (`LoadConfig`, `SaveConfig`, `SavePrivateConfig`, `SaveConfigJSON`, `writeAtomic`, `isProgramFilesPath`) |
 | Process supervision | Spawn `entry --provider-serve --port 0` with `PROVIDER_DIR`, `PROVIDER_CONFIG`, `PLUGIN_AUTH_TOKEN`; parse stdout JSON status lines; drain stderr; enforce ready timeout and backoff; precheck fixed ports and external `--provider-serve` processes; kill owned trees on `Stop`/`Close` | [`manager.go`](../../internal/sidecarhost/manager.go) (`Manager`, `NewManager`, `Start`, `Stop`, `Close`, `SetDir`, `Rescan`, `supervise`, `runChildOnce`), [`env.go`](../../internal/sidecarhost/env.go), built on `proc.StartTree` in [`tree.go`](../../internal/proc/tree.go) |
 | External process matching | Detect another host's `--provider-serve` process whose command line references this plugin directory (path boundary on directory prefix, exact `--provider-serve` field token); list processes via `proc.List` (Windows native Toolhelp, no PowerShell child process) | [`external.go`](../../internal/sidecarhost/external.go) (`findExternal`, `matchExternal`), [`list.go`](../../internal/proc/list.go) |
 | Provider bridge | Classify `chat` vs `service`; fetch `/v1/models` through a `Proxy: nil` transport whose dial is wrapped with `netguard.Dial` and whose client uses `redirect.Keep` (`redirect.Keyed` for injected clients, so Bearer tokens never follow cross-port redirects); apply C-compatible model whitelist filtering; upsert custom OpenAI `Provider` rows with `sp-` IDs; track `autoOff` state in a dedicated state file; never touch unowned user providers | [`bridge.go`](../../internal/sidecarbridge/bridge.go) (`Bridge`, `New`, `Reconcile`, `Run`, `FilterModels`, `BridgeProviderID`) |
 | GUI API, lifecycle and panel URL | Own the GUI singleton manager/bridge (resolved lazily on the first sidecar API request so route registration starts no goroutines), register the `/api/sidecar*` routes on `providerRoutes`' mux, close owned processes in `OnShutdown` before version-handover return, derive safe loopback panel URLs server-side | [`sidecar.go`](../../internal/gui/sidecar.go) (`sidecarController`, `sidecarRoutes`, `globalSidecarController`, `shutdownSidecars`, `buildSidecarPanelURL`), [`providers.go`](../../internal/gui/providers.go), [`app.go`](../../internal/gui/app.go) |
-| Plugins › Installed Sidecar group | `plugininstalled.js` mounts singleton `<div id="sidecarInstalledHost">` into `out` for `replaceKeeping` on all Installed branches (error/skeleton/empty npm/normal npm) and lazy `import("./sidecar.js")` calls `mountSidecarGroup`; foldable group header, directory Save/Refresh, compact Qoder-style cards, private JSON editor (read-only when `configEditable=false`), model exposure panel and 🌐 button; single 4s interval paused while `document.hidden` | [`plugininstalled.js`](../../internal/gui/assets/plugininstalled.js), [`sidecar.js`](../../internal/gui/assets/sidecar.js) |
+| Plugins › Installed Sidecar group | `plugininstalled.js` mounts singleton `<div id="sidecarInstalledHost">` into `out` for `replaceKeeping` on all Installed branches (error/skeleton/empty npm/normal npm) and lazy `import("./sidecar.js")` calls `mountSidecarGroup`; foldable group header, directory Save/Refresh, status filter, opencode2api-style cards (name/id/state/version badges, path, model/context/start/restart stats, switch + globe/list-check/pencil/trash icons), full `provider.json` editor (read-only when `configEditable=false`), model exposure dialog and delete confirmation; single 4s interval paused while `document.hidden` | [`plugininstalled.js`](../../internal/gui/assets/plugininstalled.js), [`sidecar.js`](../../internal/gui/assets/sidecar.js) |
 
 State files in `appdir.Config()`:
 
@@ -121,14 +121,20 @@ Locking and concurrency rules:
   the same plugin directory (`external_running` / `ErrExternalRun`). Neither
   case kills or stops any external PID. Consequence: to run a plugin in
   magpie, stop that plugin in opencode2api (or its other host) first.
-- **`Program Files` read-only rule**: `SavePrivateConfig` refuses any target
-  path containing a `Program Files` or `Program Files (x86)` segment
+- **`Program Files` read-only rule**: `SavePrivateConfig`, `SaveConfigJSON`
+  (full Edit dialog) and `Manager.Delete` all refuse any target path
+  containing a `Program Files` or `Program Files (x86)` segment
   (case-insensitive) and any configured `readOnlyRoots` path with
-  `ErrReadOnlyDir` (surfaced as HTTP 403 code `readonly_dir`). It also
-  refuses to parse or write corrupt `provider.json` files and leaves their
-  bytes untouched. Top-level fields (`id`, `entry`, `exposed_models`, …) are
-  never modified by private-config saves; `provider_private_configs` is
-  replaced as a whole object so removed keys stay removed.
+  `ErrReadOnlyDir` (surfaced as HTTP 403 code `readonly_dir`). They also
+  refuse to parse or write corrupt `provider.json` files and leave their
+  bytes untouched. Private-config saves only replace
+  `provider_private_configs` as a whole object (removed keys stay removed).
+  Full saves validate `api_version == 1`, `id == directory name`, and a safe
+  existing `entry` before writing, so top-level `name`/`version`/`expose_all`/
+  `exposed_models`/`provider_private_configs` are editable exactly like
+  opencode2api while `id` and `entry` remain system-managed. Delete removes
+  only writable plugin directories and never touches Program Files or
+  `readOnlyRoots`.
 - **Runtime tokens stay in memory**: `BridgeToken` is used only by
   server-side bridge HTTP calls. `/api/sidecars` returns neither tokens nor
   `provider_private_configs` (`TestSidecarRoutesListOmitsTokensAndPrivate`).
@@ -221,7 +227,7 @@ new random token, while user `Proxy` and `Models` picks survive.
 
 ## GUI API routes and panel opening
 
-All eight routes are registered with literal `mux.HandleFunc` patterns in
+All ten routes are registered with literal `mux.HandleFunc` patterns in
 [`sidecar.go`](../../internal/gui/sidecar.go) via `providerRoutes` and listed
 in `notYet` in [`settings_parity_test.go`](../../internal/cli/settings_parity_test.go)
 (guarded by `TestEveryRouteIsNamedForTheCLI` in
@@ -235,15 +241,16 @@ cross-site fetches) and `appPageOnly` (window name header plus
 
 | Route | Request body / query | Behavior & errors |
 | --- | --- | --- |
-| `GET /api/sidecars` | none | `200 {pluginsDir, plugins: [...]}` from in-memory snapshots merged with bridge `Status` (`kind`, `models` = full normalized plugin `/v1/models` list for the exposure dialog, `modelsError`, `providerId`) plus `configEditable` (`Manager.ConfigEditable`, same rule as `SavePrivateConfig`), `defaultModels` (plugin whitelist defaults from `FilterModels`, used by `Restore plugin defaults`), `exposedModels` (effective models exposed to magpie after user picks), `exposedCount`, `exposedNoModels`, `exposedMatch` and `providerExists` (`provider.Find` found `providerId`, gating card `View provider`). `panelAvailable` is true iff running with non-empty panel base URL. No tokens, no private map. |
+| `GET /api/sidecars` | none | `200 {pluginsDir, plugins: [...]}` from in-memory snapshots merged with bridge `Status` (`kind`, `models` = full normalized plugin `/v1/models` list for the exposure dialog, `modelsDetail` = optional `context_window`/`max_output_tokens` metadata per model, `modelsError`, `providerId`) plus snapshot/derived `path`, `startedAt` (latest ready time RFC3339), `restartCount` (automatic restarts in the current Start cycle), `configEditable` (`Manager.ConfigEditable`, same rule as config saves/delete), `defaultModels` (plugin whitelist defaults from `FilterModels`, used by `Restore plugin defaults`), `exposedModels` (effective models exposed to magpie after user picks), `exposedCount`, `exposedNoModels`, `exposedMatch` and `providerExists` (`provider.Find` found `providerId`, gating card `View provider`). `panelAvailable` is true iff running with non-empty panel base URL. No tokens, no private map. |
 | `POST /api/sidecar/dir` | `{dir}` | `Manager.SetDir` (absolute existing directory or `""`); reconciles bridge so old owned providers turn off; **never spawns** anything. `400 invalid_dir` on bad path. |
 | `POST /api/sidecar/start` | `{id}` | Calls `Manager.Start`; returns `starting`/`running` snapshot immediately. `409 port_conflict`, `409 external_running`, or `400 start_failed` on failure. |
 | `POST /api/sidecar/stop` | `{id}` | Calls `Manager.Stop` (bounded wait for owned tree exit); returns `stopped` snapshot. |
-| `GET /api/sidecar/config` | `?id=` | Returns `{id, private}` (the plugin's `provider_private_configs`) for the on-demand editor; `404 unknown_plugin`. May contain plugin's own keys — only called after explicit user click on Edit. |
-| `POST /api/sidecar/config` | `{id, private}` | Body limited to 1 MiB; calls `Manager.SavePrivateConfig`; `403 readonly_dir` for Program Files / read-only roots, `400 save_failed` for write/read errors. |
+| `GET /api/sidecar/config` | `?id=` | Returns `{id, name, version, path, private, providerJson, editable}` for the on-demand full `provider.json` editor (`RawConfig` reads the text with BOM stripped; `private` kept for the private map); `404 unknown_plugin`. May contain plugin's own keys — only called after explicit user click on Edit. |
+| `POST /api/sidecar/config` | `{id, provider_json}` or legacy `{id, private}` | Body limited to 1 MiB; `provider_json` calls `Manager.SaveConfigJSON` after validating JSON/id/entry/api_version (atomic write + `.bak-sidecar`), legacy `private` calls `Manager.SavePrivateConfig`; `403 readonly_dir` for Program Files / read-only roots, `400 bad_config` for missing/invalid body, `400 save_failed` for write/read/validation errors. Success returns `{ok:true, plugin: row}`. |
 | `POST /api/sidecar/open-panel` | `{id}` | Rejects presence of any `url` field with `400 url_not_allowed`. Derives loopback URL server-side and returns `200 {url}`. Returns `409 panel_unavailable` when stopped, no panel configured, or `panel_url` is unsafe/non-loopback. |
 | `POST /api/sidecar/models` | `{id, models, noModels, match}` | Only updates a bridge-owned provider's model exposure (`Models`, `NoModels`, `Match`, clearing `BestInFamily`/`FreeOnly`) via `Bridge.SetModelExposure` under bridge `mu` with `provider.SavePicks` and `provider.Changed()`, never touching `Chat`/`Key`/`Headers`/`Proxy`/`Routing`/`Fallback`/`Off` and never writing plugin `provider.json`. `404 unknown_plugin` for unknown sidecar, `409 provider_not_owned` for unowned (`ErrNotOwned`), `400` on bad body/save error. Returns `200 {ok:true, exposedModels, exposedCount}` and `Notify()`s bridge. |
-| `POST /api/sidecar/refresh-models` | `{id}` | Manually re-reads the running plugin's `/v1/models` immediately (C's 刷新模型): calls `Bridge.Reconcile` synchronously, then returns `200 {ok:true, plugin: row}` with refreshed `models`/`defaultModels`/`exposedModels`. `404 unknown_plugin`; `409 plugin_not_running`; `500 refresh_failed`. User exposure picks are preserved by Reconcile; it is the same refresh the 15s bridge poll performs. |
+| `POST /api/sidecar/refresh-models` | `{id}` | Manually re-reads the running plugin's `/v1/models` immediately (C's 刷新模型): calls `Bridge.Reconcile` synchronously, then returns `200 {ok:true, plugin: row}` with refreshed `models`/`modelsDetail`/`defaultModels`/`exposedModels`. `404 unknown_plugin`; `409 plugin_not_running`; `500 refresh_failed`. User exposure picks are preserved by Reconcile; it is the same refresh the 15s bridge poll performs. |
+| `POST /api/sidecar/delete` | `{id}` | Calls `Manager.Delete` (stops any owned process, removes the whole writable plugin directory, clears `sidecar.json` settings and the in-memory row). `404 unknown_plugin`; `403 readonly_dir` for Program Files / read-only roots; `400 delete_failed` otherwise. `400 bad_request` on missing id. This backs the trash icon + inline confirmation on each card. |
 
 `buildSidecarPanelURL` requires the plugin to be running and uses
 `Manifest.PanelBaseURL` in priority order:
@@ -306,7 +313,8 @@ machine — cross-machine panel proxying is intentionally not part of MVP.
   `replaceKeeping` on every Installed branch (`!mine`, `!es.length`, error
   and normal), so npm kind/source filtering or redraws never detach it or
   lose directory input drafts. Row DOM is redrawn only when serialized list
-  JSON changes. The private-config editor (`.sc-editor`) and model exposure
+  JSON changes (the status filter redraws immediately). The full
+  `provider.json` editor (`.sc-editor`) and model exposure
   picker (`.sc-exp-panel`) open as centered modal dialogs appended to
   `document.body` (`div.sc-modal` carrying a `.sc-dialog` with `role="dialog"`
   and `aria-modal="true"`), so the `.sc-list` redraws and 4 s background poll
@@ -353,38 +361,52 @@ Three distinct model-filter layers must not be conflated:
    `Status.Models`; `Bridge.ModelExposureFlags` returns saved `NoModels` and
    `Match` so the panel restores exact state.
 
-Default exposure policy (updated 2026-12-29, IL-20261229-01 and -02): **initial
+Default exposure policy (updated 2026-12-29, IL-20261229-01, -02 and -14): **initial
 `Provider.Models` = upstream `FilterModels` list (same as C), but the exposure
-dialog lists every plugin `/v1/models` model**. The card sub-line shows
-`Running · exposed/upstream` where `upstream` is the full plugin model count;
-the dialog preselects saved `exposedModels` and supports `Select all`
-(all plugin models), `Select none`, `Restore plugin defaults` (selects
-`defaultModels`, the `FilterModels` subset), `Refresh models`
-(`POST /api/sidecar/refresh-models`, merging the fresh plugin list while
-keeping still-available picks; the button remains available when the cached
-list is empty so a failed/missing list can be retried), case-insensitive
+dialog lists every plugin `/v1/models` model**. Cards are now rendered like
+opencode2api's plugin-provider cards: name + id chip + state badge + version
+chip, monospace path, stats line with total/exposed model counts, optional
+plugin whitelist count, `Context: {n} tokens` from `/v1/models` metadata,
+start time and auto-restart count, plus a red inline last-error; the switch
+toggles Start/Stop (`isActiveState` includes `need_config`), followed by icon
+buttons: globe (`api("sidecar/open-panel")` then `api("open")`), list-checks
+for exposure (chat rows; disabled unless running), pencil for Edit, and
+trash for Delete (disabled when `configEditable` is false, with inline
+confirmation before `POST /api/sidecar/delete`). `View provider →` remains a
+magpie-specific text action for chat rows with `providerId` AND
+`providerExists`: calls `window.show("providers")` and uses a 3 s
+`MutationObserver` watch to apply `.sc-flash` highlight onto the live
+`.row.provider[data-id=...]` node across Providers' multi-pass initial
+redraws. A status filter (`all`/`running`/`need_config`/`stopped`/`error`)
+sits beside the directory Refresh/Save controls.
+
+The exposure dialog matches C's order (`Exposed models · <name>`) and shows
+per-model context/output metadata; it preselects saved `exposedModels` and
+supports `Select all` (all plugin models), `Select none`, `Restore plugin
+defaults` (selects `defaultModels`, the `FilterModels` subset), `Refresh
+models` (`POST /api/sidecar/refresh-models`, merging the fresh plugin list
+while keeping still-available picks; the button remains available when the
+cached list is empty so a failed/missing list can be retried), case-insensitive
 search that keeps hidden selections, and glob/`re:` `Match` patterns
 separated by commas or spaces. Pure service rows never show an `Exposed
-models` button; running chat rows keep it even with an empty cached model list
-so they can refresh into a list.
+models` button; chat rows with a provider id show it disabled unless running
+(and enabled even with an empty cached list so they can refresh into a list).
 
-Compact card interactions: `Start`/`Stop` (`isActiveState` includes
-`need_config`), 🌐 (`api("sidecar/open-panel")` then `api("open")`), `Exposed
-models` (running chat row with a provider id; available even with an empty
-cached list so `Refresh models` can retry), `View
-provider →` (only for `chat` rows with `providerId` AND `providerExists`: calls `window.show("providers")`
-and uses a 3 s `MutationObserver` watch to apply `.sc-flash` highlight onto the
-live `.row.provider[data-id=...]` node across Providers' multi-pass initial
-redraws), and `Edit` (private config dialog; when `configEditable` is false,
-textarea `readOnly` and Save disabled with the read-only notice).
+The Edit dialog matches opencode2api's `Edit plugin · <id>`: display-name
+input (syncs the top-level `name` in the JSON live), read-only plugin ID and
+path fields, full `provider.json` textarea, `Reset to disk`, and `Save`
+(`POST /api/sidecar/config {id, provider_json}`). When `configEditable` is
+false (Program Files / `readOnlyRoots`), the notice is shown, name/JSON inputs
+are read-only, and Reset/Save are disabled; client-side checks reject invalid
+JSON or a changed `id` before posting. This replaces the earlier
+private-config-only editor.
 
-Deliberate differences from opencode2api's plugin card (not omissions):
-magpie never deletes the plugin's directory (the same providers/ directory is
-shared with opencode2api and may be under Program Files), and its Edit dialog
-edits only `provider_private_configs` (top-level manifest fields stay
-plugin-owned and read-only on Program Files) rather than the full
-`provider.json`. Start/Stop is explicit and does not auto-start on magpie
-launch, matching Sidecar's exclusivity rule.
+Remaining differences from opencode2api's plugin card are intentional: magpie
+never auto-starts saved sidecars on launch (Sidecar's exclusivity rule), and
+Program Files / configured read-only roots remain non-editable and
+non-deletable. Deleting in magpie removes a writable plugin directory just
+like C, so do not use it on a copy shared with another host while that host
+is running it.
 
 - GUI-visible strings use `t()` with keys in core `i18n.js` under `zh`,
   `zh-TW`, `ja`, `de` and `ko`. New keys are unique across both `i18n.js` and

@@ -7601,3 +7601,94 @@ html:not(.omarchy) body.linux .lib-subbar { background: var(--card-2); }
 }
 .sc-modal .sc-exp-item { cursor: pointer; }
 .sc-modal .sc-json { width: 100%; min-height: 240px; flex: 1 1 auto; resize: vertical; font-family: monospace; }
+
+/* Sidecar cards (matches opencode2api's plugin-provider cards: badges, path,
+   stats line, switch and icon actions). */
+.sc-dir-row .sc-filter {
+  flex: none; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--fg-2); font-size: 12px;
+}
+.sc-list-empty {
+  padding: 28px 16px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--card); color: var(--muted); text-align: center; font-size: 13px;
+}
+.sc-row {
+  padding: 14px 16px; margin-bottom: 10px; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--card); color: var(--fg);
+}
+.sc-row.sc-row-off { opacity: .62; }
+.sc-row-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.sc-row-left { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.sc-row-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.sc-name { font-size: 15px; font-weight: 600; color: var(--fg); }
+.sc-chip {
+  padding: 2px 6px; border-radius: 5px; background: var(--soft-bg, rgba(128, 128, 128, .14));
+  color: var(--fg-2); font-size: 11px; line-height: 1.4;
+}
+.sc-chip-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.sc-badge { padding: 2px 6px; border-radius: 5px; font-size: 11px; line-height: 1.4; }
+.sc-badge-running { background: var(--green-soft); color: var(--green); }
+.sc-badge-need_config { background: var(--amber-soft); color: var(--amber); }
+.sc-badge-starting { background: var(--accent-soft); color: var(--accent); }
+.sc-badge-conflict, .sc-badge-error { background: var(--red-soft); color: var(--red); }
+.sc-badge-stopped { background: var(--pill, var(--soft-bg, rgba(128, 128, 128, .14))); color: var(--muted); }
+.sc-row-path {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
+}
+.sc-row-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.sc-row-stats .sc-row-err { color: var(--red); }
+.sc-row-acts { flex: none; display: flex; align-items: center; gap: 4px; }
+.sc-icon-btn {
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--muted); cursor: pointer;
+}
+.sc-icon-btn:hover:not(:disabled) { background: var(--soft-bg, rgba(128, 128, 128, .14)); color: var(--fg); }
+.sc-icon-btn:disabled { opacity: .4; cursor: not-allowed; }
+.sc-icon-btn.sc-delete-btn { color: var(--red); }
+.sc-icon-btn.sc-delete-btn:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
+.sc-toggle {
+  position: relative; flex: none; width: 44px; height: 24px; padding: 0; border: 0;
+  border-radius: 999px; background: var(--line); cursor: pointer; transition: background .15s;
+}
+.sc-toggle::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
+  border-radius: 50%; background: var(--card); border: 1px solid var(--line); transition: transform .15s;
+}
+.sc-toggle[aria-checked="true"] { background: var(--accent); }
+.sc-toggle[aria-checked="true"]::after { transform: translateX(20px); }
+.sc-toggle:disabled { opacity: .5; cursor: not-allowed; }
+.sc-delete-confirm {
+  margin-top: 12px; display: flex; align-items: center; gap: 8px; padding: 10px;
+  border-radius: 10px; background: var(--red-soft); color: var(--red); font-size: 12px;
+}
+.sc-delete-confirm .sc-delete-text { flex: 1; min-width: 0; }
+.sc-delete-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.sc-delete-yes {
+  padding: 4px 10px; border: 0; border-radius: 6px; background: var(--red); color: #fff; cursor: pointer;
+}
+.sc-delete-no {
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card);
+  color: var(--fg-2); cursor: pointer;
+}
+.sc-goto-provider { padding: 0 6px; height: 30px; font-size: 12px; }
+.sc-exp-item-meta {
+  margin-left: auto; flex: none; font-family: inherit; font-size: 11px; color: var(--muted);
+}
+.sc-exp-empty { padding: 6px 2px; }
+.sc-ed-field { display: flex; flex-direction: column; gap: 4px; }
+.sc-ed-label { font-size: 13px; font-weight: 600; color: var(--fg-2); }
+.sc-ed-hint { font-size: 12px; color: var(--muted); }
+.sc-ed-input {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--fg); font-size: 13px;
+}
+.sc-ed-input:disabled { background: var(--card-2); color: var(--muted); }
+.sc-ed-path {
+  background: var(--card-2); color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
+}
+.sc-ed-readonly { color: var(--muted); font-size: 12px; }
+.sc-modal button:disabled { opacity: .45; cursor: not-allowed; }

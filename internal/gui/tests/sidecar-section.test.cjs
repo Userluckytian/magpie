@@ -11,10 +11,10 @@ const PANEL_URL = "http://127.0.0.1:58123/?gateway=http%3A%2F%2F127.0.0.1%3A1342
 
 function sidecarRows() {
   return [
-    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1", "m2", "m3", "m4"], defaultModels: ["m1", "m2", "m3"], configEditable: false, exposedCount: 2, exposedModels: ["m1", "m3"], exposedNoModels: false, exposedMatch: [], providerId: "sp-hermes", providerExists: true },
-    { id: "viggle", name: "Viggle Farm", version: "1.0", kind: "service", state: "running", port: 58124, baseUrl: "http://127.0.0.1:58124", panelUrl: "http://127.0.0.1:58124/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },
-    { id: "off-p", name: "Off Pool", version: "1.0", kind: "chat", state: "stopped", port: 0, panelAvailable: false, enabledByUser: false, configEditable: true, exposedCount: 0, exposedModels: [] },
-    { id: "nc-p", name: "Need Config P", version: "1.0", kind: "chat", state: "need_config", port: 58125, baseUrl: "http://127.0.0.1:58125", panelUrl: "http://127.0.0.1:58125/", panelAvailable: true, enabledByUser: true, configEditable: true, exposedCount: 0, exposedModels: [] },
+    { id: "hermes", name: "Hermes", version: "1.0", kind: "chat", state: "running", port: 58123, baseUrl: "http://127.0.0.1:58123", panelUrl: "http://127.0.0.1:58123/", panelAvailable: true, enabledByUser: true, models: ["m1", "m2", "m3", "m4"], modelsDetail: [{ id: "m1", context_window: 128000, max_output_tokens: 16000 }, { id: "m2", context_window: 64000 }], defaultModels: ["m1", "m2", "m3"], configEditable: false, exposedCount: 2, exposedModels: ["m1", "m3"], exposedNoModels: false, exposedMatch: [], providerId: "sp-hermes", providerExists: true, path: "D:/fake-sidecars/hermes", startedAt: "2026-12-29T10:00:00+08:00", restartCount: 2 },
+    { id: "viggle", name: "Viggle Farm", version: "1.0", kind: "service", state: "running", port: 58124, baseUrl: "http://127.0.0.1:58124", panelUrl: "http://127.0.0.1:58124/", panelAvailable: true, enabledByUser: true, models: [], defaultModels: [], configEditable: true, exposedCount: 0, exposedModels: [], path: "D:/fake-sidecars/viggle" },
+    { id: "off-p", name: "Off Pool", version: "1.0", kind: "chat", state: "stopped", port: 0, panelAvailable: false, enabledByUser: false, models: ["m1"], defaultModels: ["m1"], configEditable: true, exposedCount: 0, exposedModels: [], path: "D:/fake-sidecars/off-p" },
+    { id: "nc-p", name: "Need Config P", version: "1.0", kind: "chat", state: "need_config", port: 58125, baseUrl: "http://127.0.0.1:58125", panelUrl: "http://127.0.0.1:58125/", panelAvailable: true, enabledByUser: true, models: ["m1"], defaultModels: ["m1"], configEditable: true, exposedCount: 0, exposedModels: [], path: "D:/fake-sidecars/nc-p" },
   ];
 }
 
@@ -95,7 +95,35 @@ function fixture(lang, webMode, npmList) {
       return json({ ok: true });
     }
     if (url.pathname === "/api/sidecar/config" && request.method() === "GET") {
-      return json({ id: "hermes", private: { panel: "sidecar" } });
+      const id = url.searchParams.get("id");
+      const r = rows.find((x) => x.id === id);
+      if (!r) return json({ error: "unknown_plugin", code: "unknown_plugin" }, 404);
+      const doc = { id: r.id, name: r.name, version: r.version, api_version: 1, entry: "app.exe", provider_private_configs: { panel: "sidecar" } };
+      return json({ id: r.id, name: r.name, version: r.version, path: r.path || ("D:/fake-sidecars/" + r.id), private: doc.provider_private_configs, providerJson: JSON.stringify(doc, null, 2), editable: r.configEditable !== false });
+    }
+    if (url.pathname === "/api/sidecar/config" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      calls.push({ path: "/api/sidecar/config", body });
+      const r = rows.find((x) => x.id === body.id);
+      if (!r) return json({ error: "unknown_plugin", code: "unknown_plugin" }, 404);
+      if (r.configEditable === false) return json({ error: "readonly_dir", code: "readonly_dir" }, 403);
+      try {
+        const doc = JSON.parse(body.provider_json || "{}");
+        if (doc.name) r.name = doc.name;
+        r.providerJson = body.provider_json;
+      } catch {
+        return json({ error: "save_failed", code: "save_failed" }, 400);
+      }
+      return json({ ok: true, plugin: r });
+    }
+    if (url.pathname === "/api/sidecar/delete") {
+      const body = request.postDataJSON();
+      calls.push({ path: "/api/sidecar/delete", body });
+      const idx = rows.findIndex((x) => x.id === body.id);
+      if (idx < 0) return json({ error: "unknown_plugin", code: "unknown_plugin" }, 404);
+      if (rows[idx].configEditable === false) return json({ error: "readonly_dir", code: "readonly_dir" }, 403);
+      rows.splice(idx, 1);
+      return json({ ok: true });
     }
     if (url.pathname === "/api/open") {
       calls.push({ path: "/api/open", body: request.postDataJSON() });
@@ -167,23 +195,26 @@ test("chromium: Sidecar group mounts on Installed plugins page and globe/actions
       assert(op && op.body.id === "hermes", "open-panel called with id hermes");
       assert(opn && opn.body.url === PANEL_URL, "api/open called with server-derived loopback URL");
 
-      // Start on stopped row
-      const offRow = page.locator("#sidecarInstalledHost .sc-row").nth(2);
+      // Start on stopped row via the opencode2api-style switch
+      const offRow = page.locator('#sidecarInstalledHost .sc-row[data-id="off-p"]');
       const startLabel = await page.evaluate(() => t("Start"));
-      await offRow.locator("button", { hasText: startLabel }).first().click();
+      const stopLabel = await page.evaluate(() => t("Stop"));
+      const offSwitch = offRow.locator(".sc-toggle");
+      assert.equal(await offSwitch.getAttribute("aria-checked"), "false", "stopped row switch is off");
+      assert.equal(await offSwitch.getAttribute("aria-label"), startLabel, "stopped switch is labelled Start");
+      await offSwitch.click();
       for (let i = 0; i < 40; i++) {
         if (f.calls.some((c) => c.path === "/api/sidecar/start")) break;
         await page.waitForTimeout(50);
       }
       assert(f.calls.some((c) => c.path === "/api/sidecar/start" && c.body.id === "off-p"), "Start posted for stopped plugin");
 
-      // C4: need_config row shows Stop (not Start), Stop posts route
-      const stopLabel = await page.evaluate(() => t("Stop"));
-      const ncRow = page.locator("#sidecarInstalledHost .sc-row").nth(3);
-      const ncStop = ncRow.locator("button", { hasText: stopLabel });
-      assert.equal(await ncStop.count(), 1, "need_config row must render Stop button");
-      assert.equal(await ncRow.locator("button", { hasText: startLabel }).count(), 0, "need_config row must NOT render Start button");
-      await ncStop.first().click();
+      // C4: need_config row switch is on and stops the plugin
+      const ncRow = page.locator('#sidecarInstalledHost .sc-row[data-id="nc-p"]');
+      const ncSwitch = ncRow.locator(".sc-toggle");
+      assert.equal(await ncSwitch.getAttribute("aria-checked"), "true", "need_config switch is on");
+      assert.equal(await ncSwitch.getAttribute("aria-label"), stopLabel, "need_config switch is labelled Stop");
+      await ncSwitch.click();
       for (let i = 0; i < 40; i++) {
         if (f.calls.some((c) => c.path === "/api/sidecar/stop")) break;
         await page.waitForTimeout(50);
@@ -206,39 +237,72 @@ test("chromium: Sidecar group mounts on Installed plugins page and globe/actions
 
       const hermesCard = page.locator('#sidecarInstalledHost .sc-row[data-id="hermes"]');
       assert.equal(await hermesCard.count(), 1, "card has data-id");
-      assert((await hermesCard.evaluate((el) => el.getBoundingClientRect().height)) <= 96, "compact card height <= 96px");
-      assert((await hermesCard.innerText()).includes("v1.0"), "version rendered on card");
+      assert((await hermesCard.evaluate((el) => el.getBoundingClientRect().height)) <= 160, "C-style card height <= 160px");
+      const hermesText = await hermesCard.innerText();
+      assert(hermesText.includes("v1.0"), "version rendered on card");
+      assert(hermesText.includes("D:/fake-sidecars/hermes"), "plugin folder path rendered on card");
+      assert(hermesText.includes(await page.evaluate(() => t("{n} models", { n: 4 }))), "total model count rendered");
+      assert(hermesText.includes(await page.evaluate(() => t("{n} exposed", { n: 2 }))), "exposed count rendered");
+      assert(hermesText.includes(await page.evaluate(() => t("Context: {n} tokens", { n: "128K" }))), "max context rendered");
+      assert(hermesText.includes(await page.evaluate(() => t("Restarted {n} times", { n: 2 }))), "restart count rendered");
+      assert.equal(await hermesCard.locator(".sc-delete-btn").isDisabled(), true, "read-only folder delete is disabled");
 
-      // Readonly row Edit opens a centered dialog with the readonly editor
-      const editLabel = await page.evaluate(() => t("Edit"));
-      await hermesCard.locator("button", { hasText: editLabel }).click();
+      // Delete confirmation on a writable row: cancel leaves the row alone
+      const viggleCard = page.locator('#sidecarInstalledHost .sc-row[data-id="viggle"]');
+      await viggleCard.locator(".sc-delete-btn").click();
+      assert.equal(await viggleCard.locator(".sc-delete-confirm").count(), 1, "delete asks for inline confirmation");
+      await viggleCard.locator(".sc-delete-no").click();
+      assert.equal(await viggleCard.locator(".sc-delete-confirm").count(), 0, "cancel hides confirmation");
+      assert(!f.calls.some((c) => c.path === "/api/sidecar/delete"), "cancel does not call delete");
+
+      // Readonly row Edit opens a centered dialog with the full readonly provider.json
+      const editLabel = await page.evaluate(() => t("Edit plugin"));
+      await hermesCard.locator(".sc-edit").click();
       const edDialog = page.locator(".sc-modal .sc-editor");
       await edDialog.waitFor();
       assert.equal(await edDialog.isVisible(), true, "editor dialog visible");
       assert.equal(await edDialog.getAttribute("role"), "dialog", "editor is a dialog");
       assert.equal(await edDialog.getAttribute("aria-modal"), "true", "editor dialog is modal");
-      assert.equal((await edDialog.locator(".sc-ed-title").textContent()).trim(), "Hermes · provider_private_configs", "editor dialog title names the plugin and the private config");
+      assert.equal((await edDialog.locator(".sc-ed-title").textContent()).trim(), editLabel + " · hermes", "editor dialog title matches opencode2api's Edit plugin");
       assert.equal(await page.locator("#sidecarInstalledHost .sc-editor").count(), 0, "card no longer holds an inline editor");
+      assert.equal(await edDialog.locator(".sc-ed-id").inputValue(), "hermes", "plugin id shown read-only");
+      assert.equal(await edDialog.locator(".sc-ed-id").isDisabled(), true, "plugin id input disabled");
+      assert.equal((await edDialog.locator(".sc-ed-path").textContent()).trim(), "D:/fake-sidecars/hermes", "plugin path shown read-only");
+      assert.equal(await edDialog.locator(".sc-ed-name").isDisabled(), true, "display name disabled in read-only folder");
       assert.equal(await edDialog.locator(".sc-json").evaluate((el) => el.readOnly), true, "readonly provider.json editor is readOnly");
       assert.equal(await edDialog.locator(".sc-ed-save").isDisabled(), true, "readonly provider.json Save disabled");
+      assert((await edDialog.locator(".sc-json").inputValue()).includes('"provider_private_configs"'), "editor shows the full provider.json, not just private config");
       await edDialog.locator(".sc-ed-close").click();
       await page.locator(".sc-modal").waitFor({ state: "detached" });
 
-      // Writable row Edit allows editing in the same dialog; a background
-      // poll keeps the dialog and draft, the backdrop does not close it and
-      // Escape does.
+      // Writable row Edit allows the full JSON edit (name input syncs the
+      // top-level name), Reset restores disk, polls keep drafts, backdrop
+      // does not close and Escape does.
       const offCard = page.locator('#sidecarInstalledHost .sc-row[data-id="off-p"]');
-      await offCard.locator("button", { hasText: editLabel }).click();
+      await offCard.locator(".sc-edit").click();
       await edDialog.waitFor();
-      assert.equal((await edDialog.locator(".sc-ed-title").textContent()).trim(), "Off Pool · provider_private_configs", "writable editor dialog title names the plugin");
+      const offDisk = await edDialog.locator(".sc-json").inputValue();
+      assert.equal((await edDialog.locator(".sc-ed-title").textContent()).trim(), editLabel + " · off-p", "writable editor dialog title names the plugin");
       assert.equal(await edDialog.locator(".sc-json").evaluate((el) => el.readOnly), false, "writable config editable");
       assert.equal(await edDialog.locator(".sc-ed-save").isDisabled(), false, "writable Save enabled");
-      await edDialog.locator(".sc-json").fill('{"panel":"draft"}');
+      await edDialog.locator(".sc-ed-name").fill("Off Pool Draft");
+      assert((await edDialog.locator(".sc-json").inputValue()).includes('"name": "Off Pool Draft"'), "Display name edits the top-level name in the JSON");
       await page.waitForTimeout(4200);
       assert.equal(await edDialog.isVisible(), true, "poll kept the editor dialog open");
-      assert.equal(await edDialog.locator(".sc-json").inputValue(), '{"panel":"draft"}', "poll kept the editor draft");
+      assert((await edDialog.locator(".sc-json").inputValue()).includes('"name": "Off Pool Draft"'), "poll kept the editor draft");
       await page.mouse.click(5, 5);
       assert.equal(await edDialog.isVisible(), true, "clicking the backdrop must not close the editor dialog");
+      await edDialog.locator(".sc-ed-reset").click();
+      assert.equal(await edDialog.locator(".sc-json").inputValue(), offDisk, "Reset to disk restores the saved JSON");
+      await edDialog.locator(".sc-ed-name").fill("Off Pool Saved");
+      await edDialog.locator(".sc-ed-save").click();
+      await page.locator(".sc-modal").waitFor({ state: "detached" });
+      const saveCall = f.calls.filter((c) => c.path === "/api/sidecar/config" && c.body && c.body.provider_json).pop();
+      assert(saveCall && saveCall.body.id === "off-p" && saveCall.body.provider_json.includes("Off Pool Saved"), "Save posts the full provider_json");
+      await page.waitForFunction(() => (document.querySelector('#sidecarInstalledHost .sc-row[data-id="off-p"] .sc-name')?.textContent || "").includes("Off Pool Saved"));
+      await offCard.locator(".sc-edit").click();
+      await edDialog.waitFor();
+      await edDialog.locator(".sc-json").fill('{"panel":"draft"}');
       await page.keyboard.press("Escape");
       await page.locator(".sc-modal").waitFor({ state: "detached" });
 
@@ -309,7 +373,7 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
 
   const hermesRow = page.locator('#sidecarInstalledHost .sc-row[data-id="hermes"]');
   await page.waitForSelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-exp-btn');
-  assert((await hermesRow.locator(".sc-sub-text").innerText()).includes("2/4"), "initial sub shows 2/4 exposed vs all plugin models");
+  assert((await hermesRow.locator(".sc-sub-text").innerText()).includes("2 exposed"), "initial stats show 2 exposed of all plugin models");
   assert.equal(await page.locator('#sidecarInstalledHost .sc-row[data-id="viggle"] .sc-exp-btn').count(), 0, "service card has no model exposure panel");
 
   // Open panel: a centered modal dialog, initial checked m1, m3
@@ -319,7 +383,8 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   assert.equal(await panel.isVisible(), true);
   assert.equal(await panel.getAttribute("role"), "dialog", "exposure picker is a dialog");
   assert.equal(await panel.getAttribute("aria-modal"), "true", "exposure dialog is modal");
-  assert.equal((await panel.locator(".sc-exp-title").textContent()).trim(), "Hermes · " + await page.evaluate(() => t("Exposed models")), "exposure dialog title names the plugin and the panel");
+  assert.equal((await panel.locator(".sc-exp-title").textContent()).trim(), await page.evaluate(() => t("Exposed models")) + " · Hermes", "exposure dialog title matches opencode2api's order");
+  assert((await panel.locator(".sc-exp-items").innerText()).includes("128K"), "exposure list shows model context metadata");
   assert.equal(await page.locator("#sidecarInstalledHost .sc-exp-panel").count(), 0, "card no longer holds an inline exposure panel");
   const listMaxH = await panel.locator(".sc-exp-items").evaluate((el) => parseFloat(getComputedStyle(el).maxHeight));
   assert(listMaxH > 220, "exposure list scrolling area is taller than the old 220px cap, got " + listMaxH);
@@ -348,7 +413,7 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   // Save subset
   await panel.locator(".sc-exp-save").click();
   await page.locator(".sc-modal").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("1/4"));
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("1 exposed"));
   const subsetCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.deepEqual(subsetCall.models, ["m1"]);
   assert.equal(subsetCall.noModels, false);
@@ -359,11 +424,11 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   await panel.locator(".sc-exp-none").click();
   await panel.locator(".sc-exp-save").click();
   await page.locator(".sc-modal").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("0/4"));
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("0 exposed"));
   const noneCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.equal(noneCall.noModels, true);
   assert.equal(noneCall.models.length, 0);
-  assert((await hermesRow.locator(".sc-sub-text").innerText()).includes(await page.evaluate(() => t("Running"))), "select none keeps plugin running label");
+  assert((await hermesRow.locator(".sc-badge-running").innerText()).includes(await page.evaluate(() => t("Running"))), "select none keeps plugin running label");
 
   // Restore plugin defaults checks only the plugin's default subset and clears match
   await hermesRow.locator(".sc-exp-btn").click();
@@ -373,7 +438,7 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   assert.equal(await cbOf("m4").isChecked(), false, "reset leaves a non-default plugin model unchecked");
   await panel.locator(".sc-exp-save").click();
   await page.locator(".sc-modal").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("3/4"));
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("3 exposed"));
   const defCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.deepEqual(defCall.models, ["m1", "m2", "m3"]);
   assert.equal(defCall.noModels, false);
@@ -384,7 +449,7 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   await cbOf("m4").check();
   await panel.locator(".sc-exp-save").click();
   await page.locator(".sc-modal").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("4/4"));
+  await page.waitForFunction(() => document.querySelector('#sidecarInstalledHost .sc-row[data-id="hermes"] .sc-sub-text')?.textContent.includes("4 exposed"));
   const extraCall = f.calls.filter((c) => c.path === "/api/sidecar/models").pop().body;
   assert.deepEqual(extraCall.models, ["m1", "m2", "m3", "m4"]);
 

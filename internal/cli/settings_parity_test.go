@@ -335,6 +335,8 @@ var notYet = map[string]string{
 	"POST /api/sidecar/config":                   P, // sidecar.go: atomic write sidecar private config
 	"POST /api/sidecar/open-panel":               W, // sidecar.go: derive loopback panel URL from live state for the window to open
 	"POST /api/sidecar/models":                   P, // sidecar.go: local sidecar model exposure picks for owned bridge provider
+	"POST /api/sidecar/refresh-models":           P, // sidecar.go: re-read running sidecar plugin /v1/models for the window picker
+	"POST /api/sidecar/delete":                   P, // sidecar.go: delete a writable sidecar plugin directory from the window
 	"POST /api/agent-fast":                       "magpie <agent> fast: an agent id is no top-level command",
 	"POST /api/agent-models/{id}":                A,  // agent_models.go
 	"GET /api/agents-off":                        A,  // agents_off.go

@@ -35,6 +35,7 @@ type fakeSidecarMgr struct {
 	saveErr      error
 	closedCalled bool
 	readOnlyIDs  map[string]bool
+	rawConfig    map[string]string
 }
 
 func (f *fakeSidecarMgr) PluginsDir() string { f.mu.Lock(); defer f.mu.Unlock(); return f.dir }
@@ -97,6 +98,48 @@ func (f *fakeSidecarMgr) SavePrivateConfig(id string, private map[string]any) er
 	m := f.mfs[id]
 	m.Private = private
 	f.mfs[id] = m
+	return nil
+}
+func (f *fakeSidecarMgr) RawConfig(id string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.mfs[id]
+	if !ok {
+		return "", "", fmt.Errorf("unknown sidecar plugin %q", id)
+	}
+	path := filepath.Join(m.Dir, "provider.json")
+	if m.Dir == "" {
+		path = filepath.Join("/fake", id, "provider.json")
+	}
+	raw := f.rawConfig[id]
+	if raw == "" {
+		raw = fmt.Sprintf(`{"id":%q,"name":%q,"api_version":1,"entry":"app.exe"}`, id, m.Name)
+	}
+	return raw, path, nil
+}
+func (f *fakeSidecarMgr) SaveConfigJSON(id, content string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	if f.rawConfig == nil {
+		f.rawConfig = map[string]string{}
+	}
+	f.rawConfig[id] = content
+	return nil
+}
+func (f *fakeSidecarMgr) Delete(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.readOnlyIDs[id] {
+		return sidecarhost.ErrReadOnlyDir
+	}
+	if _, ok := f.snaps[id]; !ok {
+		return fmt.Errorf("unknown sidecar plugin %q", id)
+	}
+	delete(f.snaps, id)
+	delete(f.mfs, id)
 	return nil
 }
 
@@ -380,6 +423,7 @@ func TestSidecarConfigAndStartErrorCodes(t *testing.T) {
 	mgr.snaps["p"] = sidecarhost.Snapshot{ID: "p", Name: "P", State: sidecarhost.StateStopped}
 	mgr.mfs["p"] = sidecarhost.Manifest{ID: "p", Private: map[string]any{"panel": "sidecar", "k": "v1"}}
 	mgr.saveErr = sidecarhost.ErrReadOnlyDir
+	mgr.readOnlyIDs = map[string]bool{"p": true}
 	mgr.startErr = fmt.Errorf("%w: 11455", sidecarhost.ErrPortConflict)
 	mgr.snaps["p"] = sidecarhost.Snapshot{ID: "p", State: sidecarhost.StateConflict, ErrorCode: "port_conflict"}
 
@@ -396,10 +440,60 @@ func TestSidecarConfigAndStartErrorCodes(t *testing.T) {
 		t.Fatalf("port conflict should be 409 port_conflict, got %d %v", rec2.Code, body2)
 	}
 
-	// read private config for editor returns private map
+	// read private config for editor returns private map plus full JSON/path
 	rec3, body3 := doSidecarReq(mux, "GET", "/api/sidecar/config?id=p", nil)
 	if rec3.Code != 200 || body3["private"].(map[string]any)["k"] != "v1" {
 		t.Fatalf("config read failed: %d %v", rec3.Code, body3)
+	}
+	if !strings.Contains(fmt.Sprint(body3["providerJson"]), `"id":"p"`) || body3["editable"] != false {
+		t.Fatalf("config read must include providerJson and editable: %v", body3)
+	}
+
+	// full provider.json save uses the same readonly guard
+	rec4, body4 := doSidecarReq(mux, "POST", "/api/sidecar/config", map[string]any{"id": "p", "provider_json": `{"id":"p","name":"P"}`})
+	if rec4.Code != http.StatusForbidden || body4["code"] != "readonly_dir" {
+		t.Fatalf("full provider.json save should be 403 readonly_dir, got %d %v", rec4.Code, body4)
+	}
+	mgr.saveErr = nil
+	rec5, body5 := doSidecarReq(mux, "POST", "/api/sidecar/config", map[string]any{"id": "p", "provider_json": `{"id":"p","name":"P2"}`})
+	if rec5.Code != 200 || body5["ok"] != true {
+		t.Fatalf("full provider.json save failed: %d %v", rec5.Code, body5)
+	}
+	if !strings.Contains(mgr.rawConfig["p"], `"name":"P2"`) {
+		t.Fatalf("full provider.json save did not store content: %q", mgr.rawConfig["p"])
+	}
+}
+
+func TestSidecarDeleteRouteGuardsReadOnlyAndUnknown(t *testing.T) {
+	ctrl, mgr, _ := newTestSidecarController()
+	mgr.snaps["ro"] = sidecarhost.Snapshot{ID: "ro", Name: "RO", State: sidecarhost.StateStopped}
+	mgr.snaps["local"] = sidecarhost.Snapshot{ID: "local", Name: "Local", State: sidecarhost.StateStopped}
+	mgr.mfs["ro"] = sidecarhost.Manifest{ID: "ro", Private: map[string]any{}}
+	mgr.mfs["local"] = sidecarhost.Manifest{ID: "local", Private: map[string]any{}}
+	mgr.readOnlyIDs = map[string]bool{"ro": true}
+
+	mux := http.NewServeMux()
+	ctrl.routes(mux)
+
+	rec, body := doSidecarReq(mux, "POST", "/api/sidecar/delete", map[string]any{"id": "ro"})
+	if rec.Code != http.StatusForbidden || body["code"] != "readonly_dir" {
+		t.Fatalf("readonly delete must be 403 readonly_dir, got %d %v", rec.Code, body)
+	}
+	if _, ok := mgr.snaps["ro"]; !ok {
+		t.Fatal("readonly delete must keep the plugin")
+	}
+
+	rec2, body2 := doSidecarReq(mux, "POST", "/api/sidecar/delete", map[string]any{"id": "nope"})
+	if rec2.Code != http.StatusNotFound || body2["code"] != "unknown_plugin" {
+		t.Fatalf("unknown delete must be 404 unknown_plugin, got %d %v", rec2.Code, body2)
+	}
+
+	rec3, body3 := doSidecarReq(mux, "POST", "/api/sidecar/delete", map[string]any{"id": "local"})
+	if rec3.Code != 200 || body3["ok"] != true {
+		t.Fatalf("local delete failed: %d %v", rec3.Code, body3)
+	}
+	if _, ok := mgr.snaps["local"]; ok {
+		t.Fatal("local delete must remove the plugin row")
 	}
 }
 

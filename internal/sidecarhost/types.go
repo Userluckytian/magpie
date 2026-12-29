@@ -57,6 +57,10 @@ type Snapshot struct {
 	ForceKind     string   `json:"forceKind"`
 	ExposeAll     bool     `json:"exposeAll"`
 	ExposedModels []string `json:"exposedModels,omitempty"`
+	// StartedAt is the latest ready time (RFC3339); RestartCount counts
+	// automatic restarts after a child exit in the current Start cycle.
+	StartedAt    string `json:"startedAt,omitempty"`
+	RestartCount int    `json:"restartCount"`
 }
 
 // Deps configures a Manager. Durations of 0 take production defaults; in

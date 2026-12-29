@@ -88,6 +88,54 @@ func TestSavePrivateConfigMergesAndBacksUp(t *testing.T) {
 	}
 }
 
+func TestSaveConfigJSONValidatesFullDocumentAndBacksUp(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "hermes")
+	orig := `{"id":"hermes","name":"Hermes","version":"1.0.0","api_version":1,"entry":"hermes-provider.exe","expose_all":false,"exposed_models":["m1"],"provider_private_configs":{"panel":"sidecar","client_id":"abc"}}` + "\n"
+	writeManifestFixture(t, dir, orig, "hermes-provider.exe")
+
+	edited := `{"id":"hermes","name":"Renamed","version":"2.0.0","api_version":1,"entry":"hermes-provider.exe","expose_all":true,"provider_private_configs":{"client_id":"new"}}` + "\n"
+	if err := SaveConfigJSON(dir, edited, nil); err != nil {
+		t.Fatalf("SaveConfigJSON: %v", err)
+	}
+	m, err := LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Name != "Renamed" || m.Version != "2.0.0" || !m.ExposeAll || len(m.ExposedModels) != 0 || m.Private["client_id"] != "new" {
+		t.Fatalf("full edit did not reload manifest: %+v", m)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "provider.json"))
+	if bytes.HasPrefix(b, []byte{0xef, 0xbb, 0xbf}) {
+		t.Fatal("written provider.json must have no BOM")
+	}
+	bak, err := os.ReadFile(filepath.Join(dir, "provider.json.bak-sidecar"))
+	if err != nil || string(bak) != orig {
+		t.Fatalf("backup must hold prior content: err=%v", err)
+	}
+
+	// Invalid id, entry traversal and api_version are rejected before any write.
+	for name, bad := range map[string]string{
+		"wrong id":     `{"id":"other","name":"X","api_version":1,"entry":"hermes-provider.exe"}`,
+		"unsafe entry": `{"id":"hermes","name":"X","api_version":1,"entry":"../outside.exe"}`,
+		"missing file": `{"id":"hermes","name":"X","api_version":1,"entry":"missing.exe"}`,
+		"api version":  `{"id":"hermes","name":"X","api_version":2,"entry":"hermes-provider.exe"}`,
+	} {
+		if err := SaveConfigJSON(dir, bad, nil); err == nil {
+			t.Fatalf("%s: invalid provider.json must be rejected", name)
+		}
+		got, _ := os.ReadFile(filepath.Join(dir, "provider.json"))
+		if string(got) != edited {
+			t.Fatalf("%s: rejected save must leave file unchanged", name)
+		}
+	}
+
+	// Program Files is refused before validation/read.
+	pf := filepath.Join(t.TempDir(), "Program Files", "hermes")
+	if err := SaveConfigJSON(pf, edited, nil); !errors.Is(err, ErrReadOnlyDir) {
+		t.Fatalf("Program Files must return ErrReadOnlyDir, got %v", err)
+	}
+}
+
 func TestSavePrivateConfigRejectsProgramFilesAndCorrupt(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Program Files", "opencode2api", "bin", "providers")
 	dir := filepath.Join(root, "hermes")
