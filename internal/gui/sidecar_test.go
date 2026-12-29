@@ -62,6 +62,8 @@ func (f *fakeSidecarMgr) Stop(ctx context.Context, id string) (sidecarhost.Snaps
 	s.State = sidecarhost.StateStopped
 	return s, nil
 }
+func (f *fakeSidecarMgr) AutoStart(ctx context.Context) []error { return nil }
+
 func (f *fakeSidecarMgr) Close(ctx context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

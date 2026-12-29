@@ -507,6 +507,29 @@ func (m *Manager) Start(ctx context.Context, id string) (Snapshot, error) {
 	return snap, nil
 }
 
+// AutoStart starts every sidecar whose saved enabledByUser is true. It is
+// called by the desktop app once after launch; NewManager and SetDir still
+// never spawn on their own. A plugin held by another host keeps its visible
+// conflict detail (already running under another host (pid N)) and retains
+// enabledByUser so the next launch tries again.
+func (m *Manager) AutoStart(ctx context.Context) []error {
+	var errs []error
+	for _, s := range m.List() {
+		if !s.EnabledByUser {
+			continue
+		}
+		if _, err := m.Start(ctx, s.ID); err != nil {
+			if errors.Is(err, ErrPortConflict) || errors.Is(err, ErrExternalRun) {
+				if perr := m.persistSetting(s.ID, true, ""); perr != nil {
+					errs = append(errs, fmt.Errorf("sidecar %s: keep enabled: %w", s.ID, perr))
+				}
+			}
+			errs = append(errs, fmt.Errorf("sidecar %s: %w", s.ID, err))
+		}
+	}
+	return errs
+}
+
 func (m *Manager) setIdleConflict(it *instance, code, detail string) {
 	m.mu.Lock()
 	it.wantRun = false

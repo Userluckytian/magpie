@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -27,6 +28,7 @@ type sidecarManager interface {
 	SetDir(ctx context.Context, dir string) error
 	Start(ctx context.Context, id string) (sidecarhost.Snapshot, error)
 	Stop(ctx context.Context, id string) (sidecarhost.Snapshot, error)
+	AutoStart(ctx context.Context) []error
 	Close(ctx context.Context) error
 	List() []sidecarhost.Snapshot
 	Get(id string) (sidecarhost.Snapshot, bool)
@@ -145,6 +147,44 @@ func globalSidecarController() *sidecarController {
 	sidecarGlobalState.mu.Lock()
 	defer sidecarGlobalState.mu.Unlock()
 	return sidecarGlobalState.ctrl
+}
+
+// startEnabled starts sidecars the user left enabled. Failures remain on
+// each plugin's snapshot (for example conflict/external_running with the
+// external pid) and are returned for the app log.
+func (c *sidecarController) startEnabled(ctx context.Context) []error {
+	if c.initErr != nil {
+		return []error{c.initErr}
+	}
+	if c.mgr == nil {
+		return nil
+	}
+	return c.mgr.AutoStart(ctx)
+}
+
+// autoStartSidecars starts saved-enabled sidecars once the app has settled.
+// A short delay lets a version handover's old process finish stopping its
+// process trees; if another host still holds a plugin, Start reports the
+// usual "already running under another host (pid N)" conflict.
+func autoStartSidecars(after time.Duration) {
+	select {
+	case <-time.After(after):
+	case <-backendCtx.Done():
+		return
+	}
+	c := globalSidecarController()
+	if c.initErr != nil {
+		log.Printf("sidecar auto-start: %v", c.initErr)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, err := range c.startEnabled(ctx) {
+		log.Printf("sidecar auto-start: %v", err)
+	}
+	if c.bridge != nil {
+		c.bridge.Notify()
+	}
 }
 
 // shutdownSidecars stops owned sidecar process trees without ever creating

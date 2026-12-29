@@ -143,6 +143,66 @@ func TestManagerDoesNotAutoStartOnNewOrSetDir(t *testing.T) {
 	}
 }
 
+func TestManagerAutoStartStartsOnlyEnabled(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "providers")
+	onDir := makeFakePlugin(t, root, "plug-on", nil, nil)
+	offDir := makeFakePlugin(t, root, "plug-off", nil, nil)
+	deps := testDeps(t, base)
+	if err := SaveConfig(deps.ConfigPath, Config{PluginsDir: root, Plugins: map[string]PluginSetting{
+		"plug-on": {EnabledByUser: true}, "plug-off": {EnabledByUser: false},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestManager(t, deps)
+	if errs := m.AutoStart(context.Background()); len(errs) != 0 {
+		t.Fatalf("AutoStart: %v", errs)
+	}
+	waitUntil(t, 4*time.Second, "plug-on running", func() bool {
+		s, _ := m.Get("plug-on")
+		return s.State == StateRunning
+	})
+	if spawnCount(onDir) == 0 {
+		t.Fatal("enabled plugin must be started by AutoStart")
+	}
+	if spawnCount(offDir) != 0 {
+		t.Fatal("disabled plugin must not be started by AutoStart")
+	}
+}
+
+func TestManagerAutoStartKeepsIntentOnExternalConflict(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "providers")
+	edir := makeFakePlugin(t, root, "extp", nil, nil)
+	deps := testDeps(t, base)
+	deps.FindExternal = func(Manifest) (int, bool) { return 47352, true }
+	if err := SaveConfig(deps.ConfigPath, Config{PluginsDir: root, Plugins: map[string]PluginSetting{
+		"extp": {EnabledByUser: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestManager(t, deps)
+	errs := m.AutoStart(context.Background())
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "pid 47352") {
+		t.Fatalf("want one external conflict error with pid 47352, got %v", errs)
+	}
+	s, _ := m.Get("extp")
+	if s.State != StateConflict || s.ErrorCode != "external_running" ||
+		s.Detail != "already running under another host (pid 47352)" {
+		t.Fatalf("external conflict snapshot wrong: %+v", s)
+	}
+	if spawnCount(edir) != 0 {
+		t.Fatal("external_running must not spawn a plugin")
+	}
+	cfg, err := LoadConfig(deps.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Plugins["extp"].EnabledByUser {
+		t.Fatal("AutoStart conflict must keep saved enabledByUser for the next launch")
+	}
+}
+
 func TestManagerReadyTokenAuthAndIdempotentStart(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "providers")

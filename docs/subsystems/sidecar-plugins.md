@@ -108,10 +108,17 @@ Locking and concurrency rules:
 
 ## Coexistence, exclusivity and safety constraints
 
-- **No auto-start**: `NewManager` and `SetDir` never spawn processes — even if
-  `sidecar.json` previously saved `enabledByUser: true`
-  (`TestManagerDoesNotAutoStartOnNewOrSetDir`). `SetDir` requires an absolute
-  existing directory (or `""` to clear) and does not launch what it scans.
+- **Launch auto-start is explicit and delayed**: `NewManager` and `SetDir`
+  never spawn processes themselves — even if `sidecar.json` previously saved
+  `enabledByUser: true` (`TestManagerDoesNotAutoStartOnNewOrSetDir`). The
+  desktop app calls `Manager.AutoStart` once, two seconds after startup
+  settles (`autoStartSidecars`), which calls `Start` for every plugin saved as
+  enabled. A plugin already held by another host stays in `conflict` with
+  `errorCode = "external_running"` and detail
+  `already running under another host (pid N)`, spawns nothing, and keeps its
+  saved `enabledByUser: true` so the next launch tries again. `SetDir`
+  requires an absolute existing directory (or `""` to clear) and does not
+  launch what it scans.
 - **Conflict refusal without touching external processes**: before spawning,
   `Start` probes every `PrivatePorts` port (`panel_port`, any explicit port in a valid loopback `panel_url`, and `require_ports`)
   on `127.0.0.1` with a temporary TCP `net.Listen`; a busy port produces
@@ -410,12 +417,13 @@ are read-only, and Reset/Save are disabled; client-side checks reject invalid
 JSON or a changed `id` before posting. This replaces the earlier
 private-config-only editor.
 
-Remaining differences from opencode2api's plugin card are intentional: magpie
-never auto-starts saved sidecars on launch (Sidecar's exclusivity rule), and
-Program Files / configured read-only roots remain non-editable and
-non-deletable. Deleting in magpie removes a writable plugin directory just
-like C, so do not use it on a copy shared with another host while that host
-is running it.
+Remaining differences from opencode2api's plugin card are intentional: the
+desktop app starts saved-enabled sidecars on launch after a short settle
+delay, while another host still holding a plugin produces the visible
+`external_running` conflict (never killing it), and Program Files / configured
+read-only roots remain non-editable and non-deletable. Deleting in magpie
+removes a writable plugin directory just like C, so do not use it on a copy
+shared with another host while that host is running it.
 
 - GUI-visible strings use `t()` with keys in core `i18n.js` under `zh`,
   `zh-TW`, `ja`, `de` and `ko`. New keys are unique across both `i18n.js` and
