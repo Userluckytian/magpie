@@ -188,6 +188,7 @@ func sidecarRouteTable(mux *http.ServeMux, get func() *sidecarController) {
 	mux.HandleFunc("POST /api/sidecar/config", func(w http.ResponseWriter, r *http.Request) { get().handleConfigSave(w, r) })
 	mux.HandleFunc("POST /api/sidecar/open-panel", func(w http.ResponseWriter, r *http.Request) { get().handleOpenPanel(w, r) })
 	mux.HandleFunc("POST /api/sidecar/models", func(w http.ResponseWriter, r *http.Request) { get().handleModelsSave(w, r) })
+	mux.HandleFunc("POST /api/sidecar/refresh-models", func(w http.ResponseWriter, r *http.Request) { get().handleRefreshModels(w, r) })
 }
 
 type sidecarRow struct {
@@ -230,43 +231,47 @@ func (c *sidecarController) handleList(w http.ResponseWriter, r *http.Request) {
 	snaps := c.mgr.List()
 	rows := make([]sidecarRow, 0, len(snaps))
 	for _, s := range snaps {
-		st := c.bridge.Status(s.ID)
-		kind := st.Kind
-		if kind == "" {
-			kind = "chat"
-		}
-		exp := c.bridge.ExposedModelsFor(s.ID)
-		if exp == nil {
-			exp = []string{}
-		}
-		exNo, exMatch := c.bridge.ModelExposureFlags(s.ID)
-		if exMatch == nil {
-			exMatch = []string{}
-		}
-		provExists := false
-		if st.ProviderID != "" {
-			if _, err := provider.Find(st.ProviderID); err == nil {
-				provExists = true
-			}
-		}
-		defaults := append([]string{}, st.Models...)
-		if mf, ok := c.mgr.ManifestFor(s.ID); ok {
-			defaults = sidecarbridge.FilterModels(mf, st.Models)
-		}
-		if defaults == nil {
-			defaults = []string{}
-		}
-		rows = append(rows, sidecarRow{
-			ID: s.ID, Name: s.Name, Version: s.Version, Kind: kind, State: s.State,
-			Port: s.Port, BaseURL: s.BaseURL, PanelURL: s.PanelURL,
-			PanelAvailable: s.State == sidecarhost.StateRunning && s.PanelURL != "",
-			ErrorCode:      s.ErrorCode, Detail: s.Detail, EnabledByUser: s.EnabledByUser,
-			Models: st.Models, DefaultModels: defaults, ModelsError: st.ModelsError, ProviderID: st.ProviderID,
-			ConfigEditable: c.mgr.ConfigEditable(s.ID), ExposedModels: exp, ExposedCount: len(exp),
-			ExposedNoModels: exNo, ExposedMatch: exMatch, ProviderExists: provExists,
-		})
+		rows = append(rows, c.rowOf(s))
 	}
 	writeJSON(w, map[string]any{"pluginsDir": c.mgr.PluginsDir(), "plugins": rows})
+}
+
+func (c *sidecarController) rowOf(s sidecarhost.Snapshot) sidecarRow {
+	st := c.bridge.Status(s.ID)
+	kind := st.Kind
+	if kind == "" {
+		kind = "chat"
+	}
+	exp := c.bridge.ExposedModelsFor(s.ID)
+	if exp == nil {
+		exp = []string{}
+	}
+	exNo, exMatch := c.bridge.ModelExposureFlags(s.ID)
+	if exMatch == nil {
+		exMatch = []string{}
+	}
+	provExists := false
+	if st.ProviderID != "" {
+		if _, err := provider.Find(st.ProviderID); err == nil {
+			provExists = true
+		}
+	}
+	defaults := append([]string{}, st.Models...)
+	if mf, ok := c.mgr.ManifestFor(s.ID); ok {
+		defaults = sidecarbridge.FilterModels(mf, st.Models)
+	}
+	if defaults == nil {
+		defaults = []string{}
+	}
+	return sidecarRow{
+		ID: s.ID, Name: s.Name, Version: s.Version, Kind: kind, State: s.State,
+		Port: s.Port, BaseURL: s.BaseURL, PanelURL: s.PanelURL,
+		PanelAvailable: s.State == sidecarhost.StateRunning && s.PanelURL != "",
+		ErrorCode:      s.ErrorCode, Detail: s.Detail, EnabledByUser: s.EnabledByUser,
+		Models: st.Models, DefaultModels: defaults, ModelsError: st.ModelsError, ProviderID: st.ProviderID,
+		ConfigEditable: c.mgr.ConfigEditable(s.ID), ExposedModels: exp, ExposedCount: len(exp),
+		ExposedNoModels: exNo, ExposedMatch: exMatch, ProviderExists: provExists,
+	}
 }
 
 func (c *sidecarController) handleDir(w http.ResponseWriter, r *http.Request) {
@@ -408,6 +413,39 @@ func (c *sidecarController) handleOpenPanel(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, map[string]string{"url": u})
 }
 
+// handleRefreshModels re-reads the plugin's /v1/models now (same path as
+// opencode2api's "刷新模型") instead of waiting for the bridge's 15s poll.
+// Reconcile rebuilds the catalog and preserves the user's exposure picks.
+func (c *sidecarController) handleRefreshModels(w http.ResponseWriter, r *http.Request) {
+	if c.failedInit(w) {
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !decodeSidecarBody(w, r, &in) || strings.TrimSpace(in.ID) == "" {
+		writeSidecarError(w, http.StatusBadRequest, "bad_request", "")
+		return
+	}
+	s, ok := c.mgr.Get(in.ID)
+	if !ok {
+		writeSidecarError(w, http.StatusNotFound, "unknown_plugin", "")
+		return
+	}
+	if s.State != sidecarhost.StateRunning {
+		writeSidecarError(w, http.StatusConflict, "plugin_not_running", "")
+		return
+	}
+	if err := c.bridge.Reconcile(r.Context()); err != nil {
+		writeSidecarError(w, http.StatusInternalServerError, "refresh_failed", err.Error())
+		return
+	}
+	if fresh, ok := c.mgr.Get(in.ID); ok {
+		s = fresh
+	}
+	writeJSON(w, map[string]any{"ok": true, "plugin": c.rowOf(s)})
+}
+
 func (c *sidecarController) handleModelsSave(w http.ResponseWriter, r *http.Request) {
 	if c.failedInit(w) {
 		return
@@ -462,11 +500,21 @@ func buildSidecarPanelURL(mgr sidecarManager, br sidecarBridge, id string) (stri
 
 	q := url.Values{}
 	q.Set("gateway", gatewayOpenAIBase())
-	q.Set("plugin", id)
-	if st := br.Status(id); len(st.Models) > 0 {
-		full := make([]string, 0, len(st.Models))
-		provID := sidecarbridge.BridgeProviderID(id)
-		for _, m := range st.Models {
+	// Panels use plugin as the model prefix for their gateway debug calls
+	// (qw2api/skywork add it to raw model ids; mmxproxy shows it as the
+	// prefix). In magpie the provider id is sp-<sidecar>, not the bare id.
+	provID := sidecarbridge.BridgeProviderID(id)
+	q.Set("plugin", provID)
+	// The local gateway accepts loopback calls without a key; its documented
+	// local bearer token gives panels something to mask/copy and send without
+	// putting a user's stored gateway key into browser history.
+	q.Set("key", gateway.Token)
+	// Panels show the gateway's real model names: only the user's effective
+	// exposure picks, prefixed with magpie's provider id (C's plugin/<model>).
+	// The full plugin list in Status.Models is only for the exposure dialog.
+	if exposed := br.ExposedModelsFor(id); len(exposed) > 0 {
+		full := make([]string, 0, len(exposed))
+		for _, m := range exposed {
 			full = append(full, provID+"/"+m)
 		}
 		q.Set("models", strings.Join(full, ","))

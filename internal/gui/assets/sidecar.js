@@ -109,6 +109,7 @@ export function errorTextKey(code) {
     case "readonly_dir": return "provider.json is read-only here (Program Files is never modified)";
     case "provider_not_owned": return "This model source is no longer owned by this Sidecar plugin; refresh and retry";
     case "bad_config": return "Invalid JSON in private config";
+    case "refresh_failed": return "Could not refresh models";
     default: return "";
   }
 }
@@ -207,12 +208,16 @@ function buildExposureDialog(card, p) {
   const head = make("div", "sc-modal-head sc-exp-head");
   const title = make("span", "sc-modal-title sc-exp-title", (p.name || p.id) + " · " + t("Exposed models"));
   title.id = "sc-exp-title";
+  const refreshBtn = make("button", "text sc-exp-refresh", t("Refresh models"));
+  refreshBtn.type = "button";
+  refreshBtn.title = t("Refresh models");
+  refreshBtn.style.marginLeft = "auto";
   const closeBtn = make("button", "sc-x sc-exp-close", "×");
   closeBtn.type = "button";
   closeBtn.title = t("Close");
   closeBtn.setAttribute("aria-label", t("Close"));
   closeBtn.onclick = () => closeSidecarModal();
-  head.append(title, closeBtn);
+  head.append(title, refreshBtn, closeBtn);
 
   const body = make("div", "sc-modal-body");
   const summary = make("div", "sub sc-exp-summary", "");
@@ -249,6 +254,30 @@ function buildExposureDialog(card, p) {
   panel.append(head, body, foot);
   modal.append(panel);
 
+  refreshBtn.onclick = async () => {
+    if (!expDraft || refreshBtn.disabled) return;
+    refreshBtn.disabled = true;
+    setMsg(panel, "", false);
+    try {
+      const d = await api("sidecar/refresh-models", { id: expDraft.id });
+      const fresh = d && d.plugin ? d.plugin : null;
+      const avail = fresh && Array.isArray(fresh.models) ? fresh.models.slice() : [];
+      const defList = fresh && Array.isArray(fresh.defaultModels)
+        ? fresh.defaultModels.filter((m) => avail.includes(m))
+        : [];
+      expDraft.avail = avail;
+      expDraft.defaults = defList.length ? defList : avail.slice();
+      expDraft.selected = new Set([...expDraft.selected].filter((m) => avail.includes(m)));
+      expDraft.search = "";
+      search.value = "";
+      renderExposureItems(panel);
+      refreshSidecars(card, false).catch(() => {});
+    } catch (errRefresh) {
+      setMsg(panel, errorText(errRefresh), true);
+    } finally {
+      refreshBtn.disabled = false;
+    }
+  };
   search.oninput = () => {
     if (!expDraft) return;
     expDraft.search = search.value;
@@ -319,6 +348,9 @@ function renderExposureItems(panel) {
     };
     lab.append(cb, make("span", "", id));
     wrap.append(lab);
+  }
+  if (expDraft.avail.length === 0) {
+    wrap.append(make("div", "sub sc-exp-empty", t("No models")));
   }
   const sum = panel.querySelector(".sc-exp-summary");
   if (sum) sum.textContent = expDraft.selected.size + "/" + expDraft.avail.length;
@@ -701,7 +733,7 @@ function drawRows(card, plugins, force) {
       acts.append(bGo);
     }
 
-    if (p.kind === "chat" && p.state === "running" && p.providerId && Array.isArray(p.models) && p.models.length > 0) {
+    if (p.kind === "chat" && p.state === "running" && p.providerId) {
       const bExp = make("button", "text sc-exp-btn", t("Exposed models"));
       bExp.type = "button";
       bExp.onclick = (ev) => {

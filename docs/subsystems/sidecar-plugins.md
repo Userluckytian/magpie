@@ -132,7 +132,8 @@ Locking and concurrency rules:
 - **Runtime tokens stay in memory**: `BridgeToken` is used only by
   server-side bridge HTTP calls. `/api/sidecars` returns neither tokens nor
   `provider_private_configs` (`TestSidecarRoutesListOmitsTokensAndPrivate`).
-  Opening a panel URL never includes a `key` query parameter.
+  A panel URL carries only the gateway's fixed loopback token (`gateway.Token`,
+  `"magpie"`), never a stored gateway key or a plugin runtime token.
 
 ## Provider bridge behavior (`internal/sidecarbridge`)
 
@@ -242,6 +243,7 @@ cross-site fetches) and `appPageOnly` (window name header plus
 | `POST /api/sidecar/config` | `{id, private}` | Body limited to 1 MiB; calls `Manager.SavePrivateConfig`; `403 readonly_dir` for Program Files / read-only roots, `400 save_failed` for write/read errors. |
 | `POST /api/sidecar/open-panel` | `{id}` | Rejects presence of any `url` field with `400 url_not_allowed`. Derives loopback URL server-side and returns `200 {url}`. Returns `409 panel_unavailable` when stopped, no panel configured, or `panel_url` is unsafe/non-loopback. |
 | `POST /api/sidecar/models` | `{id, models, noModels, match}` | Only updates a bridge-owned provider's model exposure (`Models`, `NoModels`, `Match`, clearing `BestInFamily`/`FreeOnly`) via `Bridge.SetModelExposure` under bridge `mu` with `provider.SavePicks` and `provider.Changed()`, never touching `Chat`/`Key`/`Headers`/`Proxy`/`Routing`/`Fallback`/`Off` and never writing plugin `provider.json`. `404 unknown_plugin` for unknown sidecar, `409 provider_not_owned` for unowned (`ErrNotOwned`), `400` on bad body/save error. Returns `200 {ok:true, exposedModels, exposedCount}` and `Notify()`s bridge. |
+| `POST /api/sidecar/refresh-models` | `{id}` | Manually re-reads the running plugin's `/v1/models` immediately (C's 刷新模型): calls `Bridge.Reconcile` synchronously, then returns `200 {ok:true, plugin: row}` with refreshed `models`/`defaultModels`/`exposedModels`. `404 unknown_plugin`; `409 plugin_not_running`; `500 refresh_failed`. User exposure picks are preserved by Reconcile; it is the same refresh the 15s bridge poll performs. |
 
 `buildSidecarPanelURL` requires the plugin to be running and uses
 `Manifest.PanelBaseURL` in priority order:
@@ -258,12 +260,30 @@ cross-site fetches) and `appPageOnly` (window name header plus
    port, re-read on every click so restarts never open a stale port).
 3. Otherwise `panel_port` (`http://127.0.0.1:<port>/`).
 
-Query parameters added with `url.Values`: `gateway` (magpie gateway OpenAI
-base derived from `gateway.Addr()`, `/v1` appended if missing), `plugin` (the
-sidecar `id`) and, when non-empty, `models` (comma-separated
-`<providerId>/<model>` names). `key` is deliberately **never** included so
-magpie's gateway key does not end up in browser history. The final string is
-re-checked for quotes/angle brackets/whitespace and control injection.
+Query parameters added with `url.Values`, aligned with opencode2api's
+`CustomModelsPage.openPluginPanel` so plugin panels render their 网关接入 card
+and gateway debug tools correctly:
+
+- `gateway`: magpie gateway OpenAI base derived from `gateway.Addr()` (`/v1`
+  appended if missing).
+- `plugin`: magpie's **provider id** (`BridgeProviderID(id)`, e.g.
+  `sp-qw2api`), not the bare sidecar id. Panels use it as the model prefix in
+  their gateway debug requests and headings (`qw2api`/`skywork` add it to raw
+  model names, `mmxproxy` displays it); C's provider id equals its plugin id,
+  magpie's does not.
+- `key`: `gateway.Token` (`"magpie"`), the gateway's documented loopback bearer
+  token. Magpie's gateway accepts loopback calls without authentication, so no
+  stored gateway key or secret is put into the panel URL or browser history.
+  Panels mask it by default (`ma••••••ie`-style) and can copy/send it; the
+  gateway accepts it locally.
+- `models`: when the user exposes at least one model, the comma-separated
+  `<providerId>/<model>` names from `Bridge.ExposedModelsFor(id)` — i.e. only
+  the models magpie actually exposes, not the plugin's full `/v1/models`
+  list (the full list is only for the exposure dialog). If none are exposed,
+  the parameter is omitted.
+
+The final string is re-checked for quotes/angle brackets/whitespace and
+control injection.
 
 Frontend globe click (`sidecar.js`): calls `api("sidecar/open-panel", {id})`
 then `api("open", {url})`. In desktop windows `/api/open` calls `host.OpenURL`
@@ -333,23 +353,38 @@ Three distinct model-filter layers must not be conflated:
    `Status.Models`; `Bridge.ModelExposureFlags` returns saved `NoModels` and
    `Match` so the panel restores exact state.
 
-Default exposure policy (updated 2026-12-29, IL-20261229-01): **initial
+Default exposure policy (updated 2026-12-29, IL-20261229-01 and -02): **initial
 `Provider.Models` = upstream `FilterModels` list (same as C), but the exposure
 dialog lists every plugin `/v1/models` model**. The card sub-line shows
 `Running · exposed/upstream` where `upstream` is the full plugin model count;
 the dialog preselects saved `exposedModels` and supports `Select all`
 (all plugin models), `Select none`, `Restore plugin defaults` (selects
-`defaultModels`, the `FilterModels` subset), case-insensitive search that
-keeps hidden selections, and glob/`re:` `Match` patterns separated by commas
-or spaces. Pure service rows never show an `Exposed models` button.
+`defaultModels`, the `FilterModels` subset), `Refresh models`
+(`POST /api/sidecar/refresh-models`, merging the fresh plugin list while
+keeping still-available picks; the button remains available when the cached
+list is empty so a failed/missing list can be retried), case-insensitive
+search that keeps hidden selections, and glob/`re:` `Match` patterns
+separated by commas or spaces. Pure service rows never show an `Exposed
+models` button; running chat rows keep it even with an empty cached model list
+so they can refresh into a list.
 
 Compact card interactions: `Start`/`Stop` (`isActiveState` includes
-`need_config`), 🌐 (`api("sidecar/open-panel")` then `api("open")`), `View
+`need_config`), 🌐 (`api("sidecar/open-panel")` then `api("open")`), `Exposed
+models` (running chat row with a provider id; available even with an empty
+cached list so `Refresh models` can retry), `View
 provider →` (only for `chat` rows with `providerId` AND `providerExists`: calls `window.show("providers")`
 and uses a 3 s `MutationObserver` watch to apply `.sc-flash` highlight onto the
 live `.row.provider[data-id=...]` node across Providers' multi-pass initial
 redraws), and `Edit` (private config dialog; when `configEditable` is false,
 textarea `readOnly` and Save disabled with the read-only notice).
+
+Deliberate differences from opencode2api's plugin card (not omissions):
+magpie never deletes the plugin's directory (the same providers/ directory is
+shared with opencode2api and may be under Program Files), and its Edit dialog
+edits only `provider_private_configs` (top-level manifest fields stay
+plugin-owned and read-only on Program Files) rather than the full
+`provider.json`. Start/Stop is explicit and does not auto-start on magpie
+launch, matching Sidecar's exclusivity rule.
 
 - GUI-visible strings use `t()` with keys in core `i18n.js` under `zh`,
   `zh-TW`, `ja`, `de` and `ko`. New keys are unique across both `i18n.js` and

@@ -57,6 +57,7 @@ test("errorTextKey maps provider_not_owned to ownership message, not Program Fil
   assert.notEqual(k, m.errorTextKey("readonly_dir"), "provider_not_owned must not share Program Files readonly text");
   assert.equal(m.errorTextKey("readonly_dir"), "provider.json is read-only here (Program Files is never modified)");
   assert.equal(m.errorTextKey("port_conflict"), "Port conflict: port is already in use (stop the plugin in its other host first)");
+  assert.equal(m.errorTextKey("refresh_failed"), "Could not refresh models");
   assert.equal(m.errorTextKey("unknown-code"), "");
 });
 
@@ -66,6 +67,8 @@ test("all Sidecar i18n keys exist in each of the 5 core language dictionaries", 
     "View provider",
     "Exposed models",
     "Restore plugin defaults",
+    "Refresh models",
+    "Could not refresh models",
     "Match models by pattern",
     "This model source is no longer owned by this Sidecar plugin; refresh and retry",
     "Manage sidecar plugin",

@@ -26,7 +26,7 @@ function fixture(lang, webMode, npmList) {
   const providers = { providers: [{ id: "sp-hermes", name: "Hermes", host: "127.0.0.1:58123", chat: "http://127.0.0.1:58123/v1", key: { set: true, masked: "••••" }, models: [{ id: "m1", on: true }], agents: [], off: false }], presets: [], excluded: [], gateway: { running: true, window: true }, plugins: [] };
   const state = { agents: [], profiles: [], settings: { lang, theme: "light" } };
   const calls = [];
-  const flags = { unownedNext: false };
+  const flags = { unownedNext: false, refreshModels: null };
   const route = async (route) => {
     const request = route.request(), url = new URL(request.url());
     const json = (data, status = 200) => route.fulfill({ status, json: data });
@@ -60,7 +60,21 @@ function fixture(lang, webMode, npmList) {
       r.exposedNoModels = !!body.noModels;
       r.exposedMatch = body.match || [];
       return json({ ok: true, exposedModels: r.exposedModels, exposedCount: r.exposedCount });
-    }    if (url.pathname === "/api/sidecar/open-panel") {
+    }
+    if (url.pathname === "/api/sidecar/refresh-models") {
+      const body = request.postDataJSON();
+      calls.push({ path: "/api/sidecar/refresh-models", body });
+      const r = rows.find((x) => x.id === body.id);
+      if (!r) return json({ error: "unknown_plugin", code: "unknown_plugin" }, 404);
+      if (Array.isArray(flags.refreshModels)) {
+        r.models = flags.refreshModels.slice();
+        r.defaultModels = (r.defaultModels || []).filter((m) => r.models.includes(m));
+        r.exposedModels = (r.exposedModels || []).filter((m) => r.models.includes(m));
+        r.exposedCount = r.exposedModels.length;
+      }
+      return json({ ok: true, plugin: r });
+    }
+    if (url.pathname === "/api/sidecar/open-panel") {
       const body = request.postDataJSON();
       calls.push({ path: "/api/sidecar/open-panel", body });
       if (!body || body.id !== "hermes") return json({ error: "panel_unavailable", code: "panel_unavailable" }, 409);
@@ -410,6 +424,40 @@ test("chromium: Sidecar exposure panel edits picks, search/draft survive polls a
   await page.keyboard.press("Escape");
   await page.locator(".sc-modal").waitFor({ state: "detached" });
 
+  assert.deepEqual(errors, [], "no page errors");
+});
+
+test("chromium: Sidecar exposure dialog refreshes models and keeps still-available picks", { timeout: 90000 }, async (t) => {
+  const browser = await chromium.launch(browserOpts());
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 950 }, reducedMotion: "reduce" });
+  const page = await ctx.newPage(), f = fixture("en", false, []), errors = [];
+  t.after(() => ctx.close());
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => { localStorage.setItem("magpie.pluginTab", "installed"); });
+  await page.route("**/*", f.route);
+  await page.goto("http://magpie.test/?view=plugins");
+
+  const hermesRow = page.locator('#sidecarInstalledHost .sc-row[data-id="hermes"]');
+  await hermesRow.locator(".sc-exp-btn").click();
+  const panel = page.locator(".sc-modal .sc-exp-panel");
+  await panel.waitFor();
+  assert.equal(await panel.locator(".sc-exp-cb").count(), 4, "initial plugin list has 4 models");
+
+  f.flags.refreshModels = ["m1", "m2", "m3", "m4", "m5"];
+  const refreshBtn = panel.locator(".sc-exp-refresh");
+  assert.equal((await refreshBtn.textContent()).trim(), "Refresh models");
+  await refreshBtn.click();
+  await page.waitForFunction(() => document.querySelectorAll(".sc-modal .sc-exp-cb").length === 5);
+  assert.equal(await panel.locator(`.sc-exp-cb[data-mid="m1"]`).isChecked(), true, "existing pick m1 kept");
+  assert.equal(await panel.locator(`.sc-exp-cb[data-mid="m3"]`).isChecked(), true, "existing pick m3 kept");
+  assert.equal(await panel.locator(`.sc-exp-cb[data-mid="m5"]`).isChecked(), false, "new model listed unchecked");
+  assert.equal(await panel.isVisible(), true, "refresh keeps the dialog open");
+  assert(f.calls.some((c) => c.path === "/api/sidecar/refresh-models" && c.body.id === "hermes"), "refresh endpoint called for hermes");
+
+  await page.keyboard.press("Escape");
+  await page.locator(".sc-modal").waitFor({ state: "detached" });
   assert.deepEqual(errors, [], "no page errors");
 });
 

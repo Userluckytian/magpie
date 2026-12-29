@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/sidecarbridge"
 	"github.com/yetone/magpie/internal/sidecarhost"
 )
@@ -99,18 +101,26 @@ func (f *fakeSidecarMgr) SavePrivateConfig(id string, private map[string]any) er
 }
 
 type fakeSidecarBr struct {
-	status      map[string]sidecarbridge.Status
-	exposed     map[string][]string
-	exposureErr error
-	lastModels  []string
-	lastNoMod   bool
-	lastMatch   []string
-	ownedMap    map[string]string
-	noModFlag   map[string]bool
-	matchFlag   map[string][]string
+	status         map[string]sidecarbridge.Status
+	exposed        map[string][]string
+	exposureErr    error
+	lastModels     []string
+	lastNoMod      bool
+	lastMatch      []string
+	ownedMap       map[string]string
+	noModFlag      map[string]bool
+	matchFlag      map[string][]string
+	reconcileCalls int
+	reconcileHook  func() error
 }
 
-func (b *fakeSidecarBr) Reconcile(ctx context.Context) error { return nil }
+func (b *fakeSidecarBr) Reconcile(ctx context.Context) error {
+	b.reconcileCalls++
+	if b.reconcileHook != nil {
+		return b.reconcileHook()
+	}
+	return nil
+}
 func (b *fakeSidecarBr) Status(id string) sidecarbridge.Status {
 	return b.status[id]
 }
@@ -248,7 +258,8 @@ func TestSidecarOpenPanelURLRules(t *testing.T) {
 	mux := http.NewServeMux()
 	ctrl.routes(mux)
 
-	// 1. panel_url wins over dynamic port, loopback only, no key in query
+	// 1. panel_url wins over dynamic port; panel receives magpie's loopback
+	// token, provider-prefixed plugin id and only the effective exposed models
 	mgr.snaps["pop"] = sidecarhost.Snapshot{ID: "pop", State: sidecarhost.StateRunning, Port: 58100, BaseURL: "http://127.0.0.1:58100"}
 	mgr.mfs["pop"] = sidecarhost.Manifest{ID: "pop", Private: map[string]any{"panel": "sidecar", "panel_url": "http://127.0.0.1:28000/"}}
 	rec, body := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "pop"})
@@ -259,8 +270,16 @@ func TestSidecarOpenPanelURLRules(t *testing.T) {
 	if !strings.HasPrefix(u, "http://127.0.0.1:28000/") {
 		t.Fatalf("panel_url should be used directly without 302, got %q", u)
 	}
-	if strings.Contains(u, "key=") {
-		t.Fatalf("open panel URL must never include key param: %q", u)
+	parsed, err := url.Parse(u)
+	if err != nil {
+		t.Fatalf("panel URL parse: %v", err)
+	}
+	q := parsed.Query()
+	if got, want := q.Get("key"), gateway.Token; got != want {
+		t.Fatalf("panel key = %q, want the local gateway token %q", got, want)
+	}
+	if got, want := q.Get("plugin"), sidecarbridge.BridgeProviderID("pop"); got != want {
+		t.Fatalf("panel plugin prefix = %q, want provider id %q", got, want)
 	}
 
 	// 2. non-loopback panel_url rejected with no fallback to dynamic port
@@ -274,10 +293,16 @@ func TestSidecarOpenPanelURLRules(t *testing.T) {
 	// 3. sidecar dynamic port always fresh from live state (latest port on click)
 	mgr.snaps["p1"] = sidecarhost.Snapshot{ID: "p1", State: sidecarhost.StateRunning, Port: 58110, BaseURL: "http://127.0.0.1:58110"}
 	mgr.mfs["p1"] = sidecarhost.Manifest{ID: "p1", Private: map[string]any{"panel": "sidecar"}}
+	br.exposed = map[string][]string{"p1": {"m1"}}
 	_, b3 := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "p1"})
 	u3, _ := b3["url"].(string)
 	if !strings.HasPrefix(u3, "http://127.0.0.1:58110/") {
 		t.Fatalf("sidecar panel should use live dynamic port: %q", u3)
+	}
+	parsed3, _ := url.Parse(u3)
+	q3 := parsed3.Query()
+	if got, want := q3.Get("models"), sidecarbridge.BridgeProviderID("p1")+"/m1"; got != want {
+		t.Fatalf("panel models = %q, want only exposed provider-prefixed models %q", got, want)
 	}
 	mgr.snaps["p1"] = sidecarhost.Snapshot{ID: "p1", State: sidecarhost.StateRunning, Port: 58111, BaseURL: "http://127.0.0.1:58111"}
 	_, b4 := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "p1"})
@@ -306,6 +331,47 @@ func TestSidecarOpenPanelURLRules(t *testing.T) {
 	rec7, body7 := doSidecarReq(mux, "POST", "/api/sidecar/open-panel", map[string]any{"id": "p1", "url": "http://127.0.0.1:9999/"})
 	if rec7.Code != 400 || rec7.Body.String() == "" || strings.Contains(rec7.Body.String(), "9999") {
 		t.Fatalf("client-supplied url must be rejected without echoing it: %d %v", rec7.Code, body7)
+	}
+}
+
+func TestSidecarRefreshModelsReconcilesAndReturnsUpdatedRow(t *testing.T) {
+	ctrl, mgr, br := newTestSidecarController()
+	mgr.snaps["hermes"] = sidecarhost.Snapshot{
+		ID: "hermes", Name: "Hermes", State: sidecarhost.StateRunning,
+		Port: 58123, BaseURL: "http://127.0.0.1:58123", PanelURL: "http://127.0.0.1:58123/", EnabledByUser: true,
+	}
+	mgr.mfs["hermes"] = sidecarhost.Manifest{ID: "hermes", Name: "Hermes", ExposeAll: true, Private: map[string]any{"panel": "sidecar"}}
+	br.status["hermes"] = sidecarbridge.Status{Kind: "chat", Models: []string{"m1"}, ProviderID: "sp-hermes"}
+	br.exposed = map[string][]string{"hermes": {"m1"}}
+	br.reconcileHook = func() error {
+		br.status["hermes"] = sidecarbridge.Status{Kind: "chat", Models: []string{"m1", "m2"}, ProviderID: "sp-hermes"}
+		br.exposed["hermes"] = []string{"m1", "m2"}
+		return nil
+	}
+
+	mux := http.NewServeMux()
+	ctrl.routes(mux)
+	rec, body := doSidecarReq(mux, "POST", "/api/sidecar/refresh-models", map[string]any{"id": "hermes"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("refresh-models status = %d body=%v", rec.Code, body)
+	}
+	if br.reconcileCalls != 1 {
+		t.Fatalf("refresh-models must reconcile once, got %d calls", br.reconcileCalls)
+	}
+	row, _ := body["plugin"].(map[string]any)
+	models, _ := row["models"].([]any)
+	if len(models) != 2 || models[1] != "m2" {
+		t.Fatalf("refresh-models must return refreshed plugin models, got %v", row["models"])
+	}
+	exposed, _ := row["exposedModels"].([]any)
+	if len(exposed) != 2 || exposed[0] != "m1" || exposed[1] != "m2" {
+		t.Fatalf("refresh-models must return refreshed exposed models, got %v", row["exposedModels"])
+	}
+
+	mgr.snaps["stopped"] = sidecarhost.Snapshot{ID: "stopped", State: sidecarhost.StateStopped}
+	rec2, body2 := doSidecarReq(mux, "POST", "/api/sidecar/refresh-models", map[string]any{"id": "stopped"})
+	if rec2.Code != http.StatusConflict || body2["code"] != "plugin_not_running" {
+		t.Fatalf("stopped plugin refresh must be 409 plugin_not_running, got %d %v", rec2.Code, body2)
 	}
 }
 
