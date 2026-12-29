@@ -605,10 +605,10 @@ func (b *Bridge) Reconcile(ctx context.Context) error {
 				allDetails = append(allDetails, d)
 			}
 		}
-		isEchoOnly := len(models) == 1 && models[0] == "echo" && snap.ForceKind != "chat"
-		if len(models) == 0 || isEchoOnly {
+		isEchoOnly := len(allModels) == 1 && allModels[0] == "echo" && snap.ForceKind != "chat"
+		if len(allModels) == 0 || isEchoOnly {
 			st.Kind = "service"
-			st.Models = models
+			st.Models = allModels
 			st.ModelsDetail = nil
 			if err := turnOffOwned(snap.ID); err != nil {
 				st.ErrorCode = "provider_save_failed"

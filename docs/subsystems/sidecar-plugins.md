@@ -164,12 +164,15 @@ Classification (`kind`):
 4. Apply `FilterModels` (C's `filterAllowed` semantics): when `ExposeAll` or
    `len(ExposedModels) == 0`, expose all returned models; otherwise intersect
    with `ExposedModels`, matching and stripping the `<id>/` prefix so stored
-   `Provider.Models` are bare upstream model IDs. Empty result or sole model
-   `"echo"` (unless `ForceKind == "chat"`) → `service`. The full normalized
-   `/v1/models` list (prefix stripped, deduplicated, blanks dropped) is stored
-   in `Status.Models` for the exposure dialog; the filtered list is only the
-   classification input and a new bridge provider's initial `Provider.Models`
-   defaults. A user can later tick any model from the full list in the
+   `Provider.Models` are bare upstream model IDs. This filtered list only
+   seeds a new bridge provider's initial `Provider.Models` defaults and the
+   exposure dialog's `defaultModels`; it no longer classifies the plugin.
+   Classification uses the full normalized `/v1/models` list (prefix stripped,
+   deduplicated, blanks dropped): a present empty list or sole model `"echo"`
+   (unless `ForceKind == "chat"`) → `service`; otherwise the plugin is `chat`,
+   even when a stale upstream whitelist matches none of the models it
+   currently lists. The full list is stored in `Status.Models` for the
+   exposure dialog. A user can later tick any model from the full list in the
    `Exposed models` dialog and expose it to magpie.
 
 For `chat` plugins:
@@ -337,17 +340,21 @@ Three distinct model-filter layers must not be conflated:
 1. **Upstream plugin whitelist** (`provider.json` top-level `expose_all` /
    `exposed_models`): applied by `sidecarbridge.FilterModels` with C's
    `filterAllowed` semantics (`ExposeAll` or empty `ExposedModels` passes all).
-   It seeds a new bridge provider's initial `Provider.Models` picks and drives
-   chat/service classification, but it **does not truncate the exposure
-   dialog**: bridge `Status.Models` (`row.models` on `/api/sidecars`) keeps the
-   plugin's full normalized `/v1/models` list, `row.defaultModels` carries the
+   It seeds a new bridge provider's initial `Provider.Models` picks and the
+   exposure dialog's `defaultModels`, but it **does not drive chat/service
+   classification and does not truncate the exposure dialog**: bridge
+   `Status.Models` (`row.models` on `/api/sidecars`) keeps the plugin's full
+   normalized `/v1/models` list, `row.defaultModels` carries the
    `FilterModels` defaults, and the dialog lists every plugin model so the
-   user can tick models outside the whitelist. magpie **never writes** these
-   top-level fields (and B under Program Files is read-only).
-2. **Bridge `chat` vs `service` classification**: still uses upstream
-   `FilterModels` results (empty or sole `"echo"` → `service`). It **never**
-   uses user `Provider.Models` picks, so selecting zero models in magpie does
-   not reclassify a chat plugin to service or stop its process / panel.
+   user can tick models outside the whitelist. A stale whitelist that matches
+   none of the currently served models does not turn a chat plugin into
+   `service`. magpie **never writes** these top-level fields (and B under
+   Program Files is read-only).
+2. **Bridge `chat` vs `service` classification**: uses the plugin's full
+   normalized `/v1/models` list (empty or sole `"echo"` → `service`), not the
+   upstream `FilterModels` result. It **never** uses user `Provider.Models`
+   picks, so selecting zero models in magpie does not reclassify a chat plugin
+   to service or stop its process / panel.
 3. **User exposure picks in magpie** (`Provider.Models`, `NoModels`,
    `Match` via official `provider.SavePicks` normalization): stored in
    magpie's own config dir, preserved across sidecar token/port rotations by

@@ -231,6 +231,57 @@ func TestBridgeModelsFetchFailureIsUnknownNotService(t *testing.T) {
 	}
 }
 
+func TestBridgeStaleExposureWhitelistKeepsChatProviderOn(t *testing.T) {
+	isolateProviders(t)
+	h := newFakeHost()
+	srv := modelServer(t, "cn:a", "cn:b")
+
+	const id = "bh"
+	provID := BridgeProviderID(id)
+	base := sidecarhost.Snapshot{ID: id, Name: "BuddyHub", State: sidecarhost.StateRunning, BaseURL: srv.URL}
+	h.put(base, sidecarhost.Manifest{ID: id, Name: "BuddyHub", ExposeAll: true, Private: map[string]any{}}, "tok-1")
+
+	b := newTestBridge(t, h)
+	if err := b.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := findByID(provID); !ok || p.Off {
+		t.Fatalf("initial chat provider missing or off: %+v", p)
+	}
+
+	// The plugin stops: the bridge auto-offs its provider and remembers it.
+	h.put(sidecarhost.Snapshot{ID: id, State: sidecarhost.StateStopped},
+		sidecarhost.Manifest{ID: id, Name: "BuddyHub", ExposeAll: true, Private: map[string]any{}}, "")
+	if err := b.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := findByID(provID); p == nil || !p.Off {
+		t.Fatalf("stopped sidecar should auto-off its provider: %+v", p)
+	}
+
+	// It starts again with models, but the plugin manifest's whitelist still
+	// names only models it no longer lists (e.g. global:* while only cn:* are
+	// served). The full model list is non-empty, so it is still a chat plugin:
+	// classification must not use the stale whitelist and keep the provider off.
+	stale := sidecarhost.Manifest{ID: id, Name: "BuddyHub", ExposeAll: false,
+		ExposedModels: []string{"global:gone"}, Private: map[string]any{}}
+	h.put(base, stale, "tok-2")
+	if err := b.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st := b.Status(id)
+	if st.Kind != "chat" || !slices.Equal(st.Models, []string{"cn:a", "cn:b"}) {
+		t.Fatalf("stale whitelist must not reclassify a plugin that lists models as service: %+v", st)
+	}
+	p2, ok := findByID(provID)
+	if !ok || p2.Off {
+		t.Fatalf("auto-off provider must be restored when the sidecar lists real models: %+v", p2)
+	}
+	if p2.Key != "tok-2" {
+		t.Fatalf("provider token must follow the restarted sidecar: %+v", p2)
+	}
+}
+
 func TestBridgeDoesNotHijackUserProviderWithSameID(t *testing.T) {
 	isolateProviders(t)
 	h := newFakeHost()
