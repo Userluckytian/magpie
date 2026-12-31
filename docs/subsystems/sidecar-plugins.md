@@ -482,6 +482,96 @@ Operating rules to keep private payloads out of remote history:
    untrack files already committed and does not block `git add -f`. Before a
    push, verify `git ls-files local-sidecars sidecars` is empty and check
    `git ls-files` has no entries under private plugin payload paths.
+
+## Sidecar plugin sync (`internal/davsync/sidecars.go`)
+
+When magpie's sync is on (GitHub, WebDAV, S3, Azure or Google Drive), the
+Sidecar plugin folders under `sidecar.json`'s `pluginsDir` are put in the
+same repository/remote as the backup, one sealed archive per plugin:
+
+- `magpie/sidecars/<plugin>.magpie-sidecar`
+
+`shareSidecars` runs in the sync's success path right after `sharePages`
+(`davsync.go` `syncRun`), at most once per `sidecarEvery` (15 minutes) on
+automatic syncs, and on every requested sync (`magpie github now`,
+`SyncSidecarsNow`, or `magpie sidecar-sync now`). It honours
+`Config.FollowServer` by putting nothing, like the other shared parts.
+
+What goes in an archive (selection in `collectSidecarFiles` /
+`sidecarSkipName`):
+
+- Every regular file under the plugin folder except:
+  - cache/browser/runtime-scratch folders: `browser-profiles`,
+    `browser-profile`, `claim-profile`, `chrome-autoreg`,
+    `turnstile-profiles`, `logs`, `temp`, `tmp`, `fail-dumps`,
+    `egress-children`, `videos`;
+  - backups and logs: names containing `.bak`, ending/containing `.old`,
+    `*.log`, `events.jsonl*`, `requests-*.jsonl`, `requests.json(l)`,
+    `usage.json`, `usage-log.json`, `usage-log*`, `*.tmp*`, `*.lock`,
+    `*.part`;
+  - symlinks and non-regular files.
+- So `provider.json`, accounts/credentials JSON, `vault/` files, state and
+  ledgers, and the program itself (entry executable, `sidecar-launcher`'s
+  `app/`, a kernel's scripts and `node_modules`) go; gigabytes of browser
+  profiles, chrome-autoreg/turnstile profiles, logs and usage logs stay
+  local. One plugin archive must stay under GitHub's 64 MiB Contents API
+  write limit (real plugin archives are megabytes).
+- The tar holds a deterministic manifest `.magpie-sidecar.json`
+  (`format`, `plugin`, `name`, `version`, `computer`, file list with
+  `size`/`sha256`/`executable`) and the files sorted by path, with zero
+  mtimes and no timestamp in the manifest, so identical files give the same
+  `Sum`. The tar is gzip-compressed and sealed with the sync passphrase
+  via `writeSealed`/`readSealed` (the same helpers usage/locals/pages use).
+- Each plugin's sent stamp/sum (a path, size and mtime stamp to skip unchanged
+  folders cheaply, archive `Sum` to skip an unchanged re-read) lives in
+  the sidecar sync's own file `sidecar-sync.json` beside `sync-state.json`
+  (`sidecarsState`, `sentSidecar`), not in `sync-state.json`: an older
+  magpie that knows nothing of sidecars writes that file and would drop
+  them. The file is written under the same sync lock, so the running
+  magpie's automatic syncs see the same state. Files changing while an
+  archive is built abort that plugin's upload with `errSidecarChanged` and
+  are retried next round.
+- One archive per plugin id, overwritten by whichever computer last put it
+  (no merge; two computers should not run the same sidecar plugin at once).
+
+CLI (`internal/cli/sidecar_sync_cli.go`, `magpie sidecar-sync`):
+
+- `status` — prints the sync URL, `pluginsDir`, plugin count, last sidecar
+  sync time, last error and per-plugin files/size/time (`SidecarSyncStatus`).
+- `now` — `SyncSidecarsNow(ctx)`: takes the same sync file lock as
+  `syncRun` and syncs only the sidecars (no backup upload).
+- `list` — lists the repository's `<id>.magpie-sidecar` files
+  (`ListSidecars`).
+- `restore <plugin>` — `RestoreSidecar(ctx, id)` reads the sealed archive,
+  verifies the manifest, every listed file and its checksum, then writes
+  each file atomically into `<pluginsDir>/<id>/`. Files already there are
+  first copied to `<config dir>/sidecar-restore/<id>-<time>/` (outside the
+  plugins folder, so a restored backup never looks like a plugin). The
+  plugin id must be safe (`[A-Za-z0-9._-]+`, no path); the manifest's
+  plugin id must match. Browser profiles/caches aren't restored, so some
+  plugins may ask to sign in again. Restore is explicit only, never part of
+  a sync.
+- Help is matched in any position before doing anything
+  (`TestHelpOnEveryCommandDoesNothing` covers it).
+
+Tests (`internal/davsync/sidecars_test.go`):
+
+- `TestSidecarArchiveSkipsCachesAndIsStable` — selection excludes caches/
+  logs/old backups, archive is deterministic, manifest/files round-trip,
+  only the sidecars folder lists `.magpie-sidecar`.
+- `TestShareSidecarsWithUploadsOnlyChanges` — sealed upload, no rewrite
+  when unchanged (forced or auto), rewrite after an account file changes.
+- `TestRestoreSidecarFilesBacksUpAndValidates` — restores over an existing
+  folder, keeps replaced files in the backup dir, leaves unlisted cache
+  files alone, refuses escaping paths and bad ids.
+- `TestSyncSidecarsNowThroughWebDAV` — `Configure` + `SyncSidecarsNow`
+  through a fake WebDAV server, `SidecarSyncStatus`, `ListSidecars`,
+  `RestoreSidecar` round trip.
+
+Not in this phase: a GUI button/status for sidecar sync (CLI only); browser
+profiles/login caches; automatic restore on another computer; per-computer
+copies of one plugin (single archive per plugin id).
+
 ## Verification
 
 Chromium browser test with mocked API routes (`NODE_PATH` pointing at an installed `playwright` package, without adding repo `node_modules`): `node --test internal/gui/tests/sidecar-section.test.cjs` (Chromium only in environments without WebKit).

@@ -1258,6 +1258,7 @@ func syncRun(ctx context.Context, force bool, expect, take string) (*provider.Si
 		shareAgents(ctx, c, &st, force)
 		shareLocals(ctx, c, &st, force)
 		sharePages(ctx, c, &st, force)
+		shareSidecars(ctx, c, force)
 	}
 	saveState(st)
 	return took, err

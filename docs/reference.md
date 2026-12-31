@@ -5727,6 +5727,14 @@ magpie github on github://owner/private-backups/settings branch=main
 magpie github                   # where it syncs to and how the last sync went; magpie github now, off
 ```
 
+The Sidecar plugins' folders go with the sync as well, when there are any:
+each plugin is sealed into `magpie/sidecars/<plugin>.magpie-sidecar` beside
+the backup, with its accounts and programs but without browser profiles,
+caches and logs. `magpie sidecar-sync status` says when they were last put,
+`magpie sidecar-sync now` puts them alone, and `magpie sidecar-sync restore
+<plugin>` brings one back into its folder (keeping the files it replaces in
+`sidecar-restore/` under magpie's folder first).
+
 For S3:
 
 - `endpoint` is empty for AWS.

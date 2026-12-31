@@ -120,6 +120,7 @@ const usage = `magpie — one place to pick every agent's model
   magpie github [on github://<owner>/<repo>[/<folder>]|set k=v…|now|off]   the same in an encrypted GitHub repository (magpie github help)
   magpie azure [on https://<account>.blob.core.windows.net/<container>|set k=v…|now|off]   the same in an Azure Blob Storage container (magpie azure help)
   magpie drive [on [folder=…]|set k=v…|now|off]      the same in Google Drive, signed in with Google (magpie drive help)
+  magpie sidecar-sync [status|now|list|restore <plugin>]   back up the Sidecar plugin folders to the sync repository (magpie sidecar-sync help)
 
   magpie library [sync|instructions|mcp|skill]   the instructions, MCP servers and skills written into every agent (magpie library help)
   magpie artifacts [open <id>|delete <id>] [--json]   the pages agents published through Magpie Artifacts, as Work › Artifacts lists them
@@ -933,6 +934,8 @@ func run(args []string) error {
 		return s3Cmd(args[1:])
 	case "github":
 		return githubCmd(args[1:])
+	case "sidecar-sync":
+		return sidecarSyncCmd(args[1:])
 	case "azure":
 		return azureCmd(args[1:])
 	case "drive", "gdrive":
